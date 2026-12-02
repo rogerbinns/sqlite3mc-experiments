@@ -61731,7 +61731,9 @@ static int pager_truncate(Pager *pPager, Pgno nPage){
         testcase( (newSize-szPage) == currentSize );
         testcase( (newSize-szPage) >  currentSize );
         sqlite3OsFileControlHint(pPager->fd, SQLITE_FCNTL_SIZE_HINT, &newSize);
-        rc = sqlite3OsWrite(pPager->fd, pTmp, szPage, newSize-szPage);
+        /* sqlite3mc: an empty page, too, is written encrypted */
+        pTmp = sqlite3mcPagerEncrypt(pPager, pTmp, nPage, SQLITE3MC_ENCRYPT_DB, &rc);
+        if( pTmp ) rc = sqlite3OsWrite(pPager->fd, pTmp, szPage, newSize-szPage);
       }
       if( rc==SQLITE_OK ){
         pPager->dbFileSize = nPage;
@@ -65684,7 +65686,9 @@ SQLITE_PRIVATE int sqlite3PagerCommitPhaseOne(
             char *pTmp = pPager->pTmpSpace;
             int szPage = (int)pPager->pageSize;
             memset(pTmp, 0, szPage);
-            rc = sqlite3OsWrite(pPager->fd, pTmp, szPage,
+            /* sqlite3mc: an empty page, too, is written encrypted */
+            pTmp = sqlite3mcPagerEncrypt(pPager, pTmp, pPager->dbSize, SQLITE3MC_ENCRYPT_DB, &rc);
+            if( pTmp ) rc = sqlite3OsWrite(pPager->fd, pTmp, szPage,
                       ((i64)pPager->dbSize*pPager->pageSize)-szPage);
           }
           if( rc==SQLITE_OK ){
