@@ -1491,6 +1491,20 @@ sqlite3mcFileControlPragma(sqlite3* db, const char* zDbName, int op, void* pArg)
       ((char**)pArg)[0] = sqlite3_mprintf("%s", aesHardwareAvailable() ? "hardware" : "software");
       rc = SQLITE_OK;
     }
+    else if (sqlite3StrICmp(pragmaName, "mc_crypto_info") == 0)
+    {
+      /* Implementation of each cryptographic primitive (see crypto_backend.h) */
+      ((char**)pArg)[0] = sqlite3_mprintf("aes=%s,chacha20=%s,poly1305=%s,sha=%s,md5=%s,rc4=%s,argon2=%s,rng=%s",
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_AES),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_CHACHA20),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_POLY1305),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_SHA),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_MD5),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_RC4),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_ARGON2),
+                                          sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_RNG));
+      rc = SQLITE_OK;
+    }
     else if (sqlite3StrICmp(pragmaName, "mc_aes_backend_info") == 0)
     {
 #if SQLITE3MC_HAVE_AES_CORE

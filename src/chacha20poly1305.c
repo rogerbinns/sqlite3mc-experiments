@@ -69,7 +69,10 @@ static inline void store32_le_(void* p, uint32_t v)
 
 /*
  * ChaCha20 stream cipher
+ * (not compiled if ChaCha20 is taken from an external library,
+ * see crypto_backend.h)
  */
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_CHACHA20, BUNDLED)
 static void chacha20_block(uint32_t x[16])
 {
   int i;
@@ -160,9 +163,13 @@ void sqleet_chacha20_xor(void* buffer, size_t n, const uint8_t key[32],
   }
 }
 
+#endif /* ChaCha20 bundled */
+
 /*
  * Poly1305 authentication tags
+ * (not compiled if Poly1305 is taken from an external library)
  */
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_POLY1305, BUNDLED)
 SQLITE_PRIVATE
 void sqleet_poly1305(const uint8_t* msg, size_t n, const uint8_t key[32],
                      uint8_t tag[16])
@@ -232,6 +239,7 @@ process_block:
   s3 = d3; STORE32_LE(tag +  8, s3);
   s4 = d4; STORE32_LE(tag + 12, s4);
 }
+#endif /* Poly1305 bundled */
 
 #if defined(SQLITE3MC_TARGET_X86)
 
@@ -339,10 +347,12 @@ int chacha20_counter_wraps(uint32_t counter, size_t n)
 */
 #define CHACHA20_THRESHOLD 1024
 
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_CHACHA20, BUNDLED)
 SQLITE_PRIVATE
 void chacha20_xor(void* buffer, size_t n, const uint8_t key[32],
                   const uint8_t nonce[12], uint32_t counter)
 {
+#if SQLITE3MC_BUNDLED_LIBSODIUM_CODE
   int rc = 0;
   if (n >= CHACHA20_THRESHOLD && sqlite3mcChaCha20HwAccelerated() &&
       !chacha20_counter_wraps(counter, n))
@@ -350,18 +360,45 @@ void chacha20_xor(void* buffer, size_t n, const uint8_t key[32],
     rc = crypto_stream_chacha20_ietf_xor_ic(buffer, buffer, n, nonce, counter, key);
   }
   else
+#endif
   {
     sqleet_chacha20_xor(buffer, n, key, nonce, counter);
   }
 }
+#endif /* ChaCha20 bundled */
+
+#if !SQLITE3MC_BUNDLED_LIBSODIUM_CODE
+/*
+** Without the bundled libsodium code there is no ChaCha20 implementation to
+** choose (an external library selects its fastest code itself). The option
+** of PRAGMA mc_chacha20_hwaccel and of the URI parameter is still accepted
+** for compatibility, but has no effect: the result is the name of the
+** library, or "off" for the portable code of this file.
+*/
+SQLITE_PRIVATE const char*
+sqlite3mcChaCha20HwConfig(const char* option)
+{
+  static const char* const options[] = { "off", "ssse3", "avx2", "avx512f", "neon", "auto", "max" };
+  size_t k;
+  int valid = (option[0] == 0);
+  for (k = 0; !valid && k < sizeof(options) / sizeof(options[0]); ++k)
+  {
+    valid = (sqlite3StrICmp(option, options[k]) == 0);
+  }
+  if (!valid) return NULL;
+  return MC_CRYPTO_IS(SQLITE3MC_CRYPTO_CHACHA20, BUNDLED) ? "off" : sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_CHACHA20);
+}
+#endif
 
 /*
 ** Switching to "best" poly1305 implementation
 */
 
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_POLY1305, BUNDLED)
 typedef void (*Poly1305_t)(const uint8_t* msg, size_t n, const uint8_t key[32], uint8_t tag[16]);
 static Poly1305_t gPoly1305_impl = NULL;
 
+#if SQLITE3MC_BUNDLED_LIBSODIUM_CODE
 #if defined(SQLITE3MC_TARGET_X86)
 #if defined(HAVE_TI_MODE) || defined(SQLITE3MC_POLY1305_HAVE_128BIT)
 
@@ -381,9 +418,14 @@ void donna_poly1305(const uint8_t* msg, size_t n, const uint8_t key[32], uint8_t
   /* libsodium poly1305 with donna code (64 / 32 bit arithmetic) */
   int rc = crypto_onetimeauth_poly1305_donna(tag, msg, n, key);
 }
+#endif /* SQLITE3MC_BUNDLED_LIBSODIUM_CODE */
 
 static void poly1305_pick_best()
 {
+#if !SQLITE3MC_BUNDLED_LIBSODIUM_CODE
+  /* Only the portable code is available */
+  gPoly1305_impl = &sqleet_poly1305;
+#else
   unsigned int features = sqlite3mcCpuFeatures();
 
 #if defined(SQLITE3MC_TARGET_X86)
@@ -433,6 +475,7 @@ static void poly1305_pick_best()
   gPoly1305_impl = &sqleet_poly1305;
 
 #endif
+#endif /* SQLITE3MC_BUNDLED_LIBSODIUM_CODE */
 }
 
 SQLITE_PRIVATE
@@ -444,6 +487,7 @@ void poly1305(const uint8_t* msg, size_t n, const uint8_t key[32], uint8_t tag[1
   }
   (gPoly1305_impl)(msg, n, key, tag);
 }
+#endif /* Poly1305 bundled */
 
 /*
 ** Switching to "best" poly1305_tagcmp implementation

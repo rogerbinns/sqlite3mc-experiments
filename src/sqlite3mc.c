@@ -168,6 +168,7 @@ SQLITE_API LPWSTR sqlite3_win32_utf8_to_unicode(const char*);
 */
 #include "sqlite3mc_config.h"
 #include "sqlite3mc.h"
+#include "crypto_backend.h"
 
 SQLITE_API const char*
 sqlite3mc_version()
@@ -211,24 +212,48 @@ SQLITE_PRIVATE int sqlite3mcGetMemorySecurity();
 
 /*
 ** Crypto algorithms
+**
+** Each primitive comes from the bundled code (default) or from a crypto
+** library of the system, as selected in crypto_backend.h.
 */
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_MD5, BUNDLED)
 #include "md5.c"
+#endif
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_SHA, BUNDLED)
 #include "sha1.c"
 #include "sha2.c"
+#endif
 
 /* Prototypes for several crypto functions to make pedantic compilers happy */
 SQLITE_PRIVATE void chacha20_xor(void* data, size_t n, const uint8_t key[32], const uint8_t nonce[12], uint32_t counter);
 SQLITE_PRIVATE void poly1305(const uint8_t* msg, size_t n, const uint8_t key[32], uint8_t tag[16]);
 SQLITE_PRIVATE int poly1305_tagcmp(const uint8_t tag1[16], const uint8_t tag2[16]);
 SQLITE_PRIVATE void chacha20_rng(void* out, size_t n);
+SQLITE_PRIVATE void sqlite3mcRC4(unsigned char* key, int keylen, unsigned char* textin, int textlen, unsigned char* textout);
 
 SQLITE_PRIVATE void sqlite3mcSecureZeroMemory(void* v, size_t n);
 
-/* Hardware accelerated implementation of chacha20-poly1305 */
+/* Primitives taken from crypto libraries of the system (if any) */
+#include "crypto_external.c"
+
+/*
+** Hardware accelerated implementation of chacha20-poly1305 (code taken from
+** libsodium). It is used only if both ChaCha20 and Poly1305 are bundled and
+** libsodium itself is not linked (its functions have the same names); in a
+** build with one of them from an external library, the other one uses the
+** portable code of chacha20poly1305.c.
+*/
+#define SQLITE3MC_BUNDLED_LIBSODIUM_CODE \
+  (MC_CRYPTO_IS(SQLITE3MC_CRYPTO_CHACHA20, BUNDLED) && MC_CRYPTO_IS(SQLITE3MC_CRYPTO_POLY1305, BUNDLED) && \
+   !SQLITE3MC_CRYPTO_USES_SODIUM)
+#if SQLITE3MC_BUNDLED_LIBSODIUM_CODE
 #include "chacha20/libchacha20.c"
+#endif
 
 #if HAVE_CIPHER_CHACHA20 || HAVE_CIPHER_SQLCIPHER || HAVE_CIPHER_ASCON128 || HAVE_CIPHER_AEGIS || HAVE_CIPHER_AES256GCM
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_SHA, BUNDLED)
 #include "fastpbkdf2.c"
+#endif
 #endif
 
 /*
@@ -237,7 +262,9 @@ SQLITE_PRIVATE void sqlite3mcSecureZeroMemory(void* v, size_t n);
 ** (including dynamically registered ones) are taken from chacha20_rng(), and
 ** temporary files are encrypted with chacha20_xor().
 */
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_RNG, BUNDLED)
 #include "csprng_entropy.c"
+#endif
 #include "chacha20poly1305.c"
 
 /*
@@ -252,11 +279,13 @@ mcRegisterCodecExtensions(sqlite3* db, char** pzErrMsg, const sqlite3_api_routin
 #if HAVE_CIPHER_AES_128_CBC || HAVE_CIPHER_AES_256_CBC || HAVE_CIPHER_SQLCIPHER || HAVE_CIPHER_AES256GCM
 /* The AES implementation is part of this build (see PRAGMA mc_aes_backend) */
 #define SQLITE3MC_HAVE_AES_CORE 1
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_AES, BUNDLED)
 #include "rijndael.c"
 #include "aes_hardware.c"
 #include "aes_hw_blocks.c"
 #include "aes_rijndael.c"
 #include "aes_vpaes.c"
+#endif
 #include "aes_core.c"
 #include "aes_gcm.c"
 #else
@@ -274,7 +303,9 @@ mcRegisterCodecExtensions(sqlite3* db, char** pzErrMsg, const sqlite3_api_routin
 #endif
 
 #if HAVE_CIPHER_AEGIS || HAVE_CIPHER_AES256GCM
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_ARGON2, BUNDLED)
 #include "argon2/libargon2.c"
+#endif
 #endif
 
 #include "codec_algos.c"
@@ -900,7 +931,13 @@ sqlite3mcTermCipherTables()
 SQLITE_PRIVATE int
 sqlite3mc_initialize(const char* arg)
 {
-  int rc = sqlite3mcInitCipherTables();
+  /* External crypto libraries: initialization and known-answer tests */
+  int rc = sqlite3mcCryptoInit();
+  if (rc != SQLITE_OK)
+  {
+    return rc;
+  }
+  rc = sqlite3mcInitCipherTables();
 #if HAVE_CIPHER_AES_128_CBC
   if (rc == SQLITE_OK)
   {
@@ -955,6 +992,7 @@ sqlite3mc_initialize(const char* arg)
   {
     /* Initialization failed, clean up cipher tables */
     sqlite3mcTermCipherTables();
+    sqlite3mcCryptoShutdown();
   }
 
   /*
@@ -1071,6 +1109,7 @@ sqlite3mc_shutdown(void)
 {
   sqlite3mc_vfs_shutdown();
   sqlite3mcTermCipherTables();
+  sqlite3mcCryptoShutdown();
 }
 
 /*

@@ -118,6 +118,7 @@
 #define AES_IMPL_CT64     3
 #define AES_IMPL_CT32     4
 #define AES_IMPL_RIJNDAEL 5
+#define AES_IMPL_EXTERNAL 6  /* crypto library of the system, see crypto_backend.h */
 
 /* Direction flags for the initialization */
 #define AES_FOR_ENCRYPT 1
@@ -128,6 +129,14 @@
 ** Compile-time configuration
 ** --------------------------
 */
+
+#if !MC_CRYPTO_IS(SQLITE3MC_CRYPTO_AES, BUNDLED)
+/*
+** AES from a crypto library of the system (SQLITE3MC_CRYPTO_AES): it is the
+** only backend, none of the bundled AES code is compiled
+*/
+#define AES_HAVE_EXTERNAL 1
+#else
 
 #ifndef SQLITE3MC_AES_HARDWARE_ONLY
 #ifndef SQLITE3MC_AES_NO_CT64
@@ -155,6 +164,8 @@
 #error "SQLITE3MC_AES_RIJNDAEL requires SQLITE3MC_RIJNDAEL_STATE_SIZE (size of the Rijndael state in bytes)"
 #endif
 #endif
+
+#endif /* AES bundled */
 
 #ifndef SQLITE3MC_AES_DEFAULT_IMPL
 #if defined(__LP64__) || defined(_WIN64) || defined(__wasm__) || defined(__x86_64__) || defined(__aarch64__)
@@ -327,6 +338,36 @@ SQLITE_PRIVATE int sqlite3mcRijndaelEncryptBlocks(const void* state, const unsig
 #endif
 
 /*
+** Interface of an external AES library
+** -------------------------------------
+*/
+
+#ifdef AES_HAVE_EXTERNAL
+/*
+** Provided by crypto_openssl.c, crypto_nettle.c or crypto_gcrypt.c, together
+** with the macros SQLITE3MC_AES_EXT_NAME (name of the backend) and
+** SQLITE3MC_AES_EXT_STATE_SIZE (size of the state in bytes).
+**
+** The state is part of AesCtx, which is plain data: it is copied with memcpy
+** and erased with sqlite3mcSecureZeroMemory, so the state must not refer to
+** memory or resources that would have to be freed. It is at least 8-byte
+** aligned. keyLen is 16 or 32; flags is the combination of AES_FOR_ENCRYPT
+** (1) and AES_FOR_DECRYPT (2). The CBC functions process a multiple of 16
+** bytes in place without changing the IV (ciphertext stealing is done by
+** this file); EncryptBlocks is ECB encryption, in == out is allowed.
+** All functions return 0 on success.
+*/
+SQLITE_PRIVATE int sqlite3mcAesExtAvailable(void);
+SQLITE_PRIVATE int sqlite3mcAesExtInit(void* state, const unsigned char* key, int keyLen, int flags);
+SQLITE_PRIVATE int sqlite3mcAesExtCbcEncrypt(const void* state, int keyLen, const unsigned char iv[16],
+                                             unsigned char* buf, size_t len);
+SQLITE_PRIVATE int sqlite3mcAesExtCbcDecrypt(const void* state, int keyLen, const unsigned char iv[16],
+                                             unsigned char* buf, size_t len);
+SQLITE_PRIVATE int sqlite3mcAesExtEncryptBlocks(const void* state, int keyLen,
+                                                const unsigned char* in, unsigned char* out, size_t nblocks);
+#endif
+
+/*
 ** Context and backend table
 ** -------------------------
 */
@@ -391,6 +432,9 @@ struct _AesCtx
 #endif
 #ifdef AES_HAVE_RIJNDAEL
     unsigned char rijndael[SQLITE3MC_RIJNDAEL_STATE_SIZE];  /* encryption and decryption state */
+#endif
+#ifdef AES_HAVE_EXTERNAL
+    unsigned char ext[SQLITE3MC_AES_EXT_STATE_SIZE];  /* state of the external library */
 #endif
     uint64_t unused; /* keeps the union non-empty */
   } u;
@@ -985,6 +1029,52 @@ static const AesBackend aesBackendRijndael =
 #endif /* AES_HAVE_RIJNDEAL */
 
 /*
+** Backend: external library
+** -------------------------
+*/
+
+#ifdef AES_HAVE_EXTERNAL
+
+static int
+aesInitExternal(AesCtx* ctx, const unsigned char* key, int keyLen, int flags)
+{
+  ctx->m_rounds = (keyLen == 16) ? 10 : 14;
+  return (sqlite3mcAesExtInit(ctx->u.ext, key, keyLen, flags) == 0) ? SQLITE_OK : SQLITE_ERROR;
+}
+
+static int
+aesCbcEncryptExternal(const AesCtx* ctx, const unsigned char iv[16], unsigned char* buf, size_t len)
+{
+  return (sqlite3mcAesExtCbcEncrypt(ctx->u.ext, (ctx->m_rounds == 10) ? 16 : 32, iv, buf, len) == 0) ? SQLITE_OK : SQLITE_ERROR;
+}
+
+static int
+aesCbcDecryptExternal(const AesCtx* ctx, const unsigned char iv[16], unsigned char* buf, size_t len)
+{
+  return (sqlite3mcAesExtCbcDecrypt(ctx->u.ext, (ctx->m_rounds == 10) ? 16 : 32, iv, buf, len) == 0) ? SQLITE_OK : SQLITE_ERROR;
+}
+
+static int
+aesEncryptBlocksExternal(const AesCtx* ctx, const unsigned char* in, unsigned char* out, size_t nblocks)
+{
+  return (sqlite3mcAesExtEncryptBlocks(ctx->u.ext, (ctx->m_rounds == 10) ? 16 : 32, in, out, nblocks) == 0) ? SQLITE_OK : SQLITE_ERROR;
+}
+
+static const AesBackend aesBackendExternal =
+{
+  AES_IMPL_EXTERNAL, SQLITE3MC_AES_EXT_NAME,
+  sqlite3mcAesExtAvailable,
+  aesInitExternal,
+  aesCbcEncryptExternal,
+  aesCbcDecryptExternal,
+  NULL,
+  NULL,
+  aesEncryptBlocksExternal
+};
+
+#endif /* AES_HAVE_EXTERNAL */
+
+/*
 ** Backend registry and selection
 ** ------------------------------
 */
@@ -1006,13 +1096,16 @@ static const AesBackend* const aesBackends[] =
 #ifdef AES_HAVE_RIJNDAEL
   &aesBackendRijndael,
 #endif
+#ifdef AES_HAVE_EXTERNAL
+  &aesBackendExternal,
+#endif
   NULL
 };
 
 static size_t gAesBackendOrderStart = 0;
 static const int gAesBackendOrder[] =
 {
-  AES_IMPL_HW, AES_IMPL_VPAES, AES_IMPL_CT64, AES_IMPL_CT32, AES_IMPL_RIJNDAEL
+  AES_IMPL_EXTERNAL, AES_IMPL_HW, AES_IMPL_VPAES, AES_IMPL_CT64, AES_IMPL_CT32, AES_IMPL_RIJNDAEL
 };
 
 static size_t
