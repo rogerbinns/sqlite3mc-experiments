@@ -1,0 +1,4 @@
+FROM docker.io/library/debian:sid
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential sqlite3 libsqlite3-dev python3 php-cli php-sqlite3 ruby ruby-sqlite3 tcl libsqlite3-tcl perl libdbd-sqlite3-perl \
+    && rm -rf /var/lib/apt/lists/*

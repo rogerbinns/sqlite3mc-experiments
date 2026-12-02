@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""
+Tests of sqlite3mc-run on Linux with real, unchanged programs (python3 here;
+the sqlite3 CLI, Tcl, PHP, Ruby and Perl in podman-apps.sh; GUI dialogs in
+gui-tests.py; crashes in crash-test.py).
+
+Usage: run-tests.py BUILDDIR WORKDIR [test-name-substring...]
+
+BUILDDIR holds libsqlite3.so.0 and sqlite3mc-run (make BUILDDIR=...).
+WORKDIR is created; use a tmpfs. Prints one line per check and a summary;
+exit status 1 if a check failed.
+"""
+
+import os
+import pty
+import re
+import select
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+
+BUILD = os.path.abspath(sys.argv[1])
+WORK = os.path.abspath(sys.argv[2])
+ONLY = sys.argv[3:]
+LIB = os.path.join(BUILD, "libsqlite3.so.0")
+RUN = os.path.join(BUILD, "sqlite3mc-run")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASKPASS = os.path.join(WORK, "askpass-test")
+
+passed = 0
+failed = 0
+timings = []
+
+
+def check(cond, what, detail=""):
+    global passed, failed
+    if cond:
+        passed += 1
+        print(f"  ok   {what}")
+    else:
+        failed += 1
+        print(f"  FAIL {what} {detail}")
+
+
+def base_env():
+    env = dict(os.environ)
+    for k in list(env):
+        if k.startswith("SQLITE3MC_") or k in ("LD_PRELOAD", "DISPLAY", "WAYLAND_DISPLAY"):
+            del env[k]
+    env["SQLITE3MC_RUN_DECISIONS"] = os.path.join(WORK, "decisions")
+    if os.environ.get("TEST_PRELOAD"):
+        env["LD_PRELOAD"] = os.environ["TEST_PRELOAD"]   # e.g. the ASan runtime for a sanitizer build
+    return env
+
+
+def mc_python(code, cwd=None):
+    """Run python code with the SQLite3 Multiple Ciphers library, hooks inactive."""
+    env = base_env()
+    env["LD_PRELOAD"] = LIB + (":" + os.environ["TEST_PRELOAD"] if os.environ.get("TEST_PRELOAD") else "")
+    r = subprocess.run([sys.executable, "-c", code], env=env, cwd=cwd or WORK,
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError(f"mc_python failed: {r.stderr}")
+    return r.stdout
+
+
+def create_db(path, pragmas=(), key=None, rows=50, wal=False, blob=100):
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        if os.path.exists(path + suffix):
+            os.remove(path + suffix)
+    code = f"""
+import sqlite3
+c = sqlite3.connect({path!r}, isolation_level=None)
+for p in {list(pragmas)!r}:
+    c.execute(p).fetchall()
+if {key!r} is not None:
+    c.execute("PRAGMA key=" + repr({key!r})).fetchall()
+if {wal!r}:
+    c.execute("PRAGMA journal_mode=WAL").fetchall()
+c.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, x)")
+c.execute("BEGIN")
+for i in range({rows}):
+    c.execute("INSERT INTO t(x) VALUES(randomblob({blob}))")
+c.execute("COMMIT")
+c.close()
+"""
+    mc_python(code)
+
+
+def read_plain(path):
+    """Row count read by the system SQLite (no encryption), or None."""
+    env = base_env()
+    code = f"""
+import sqlite3, sys
+try:
+    c = sqlite3.connect('file:' + {path!r} + '?mode=ro', uri=True)
+    print(c.execute('select count(*) from t').fetchone()[0])
+    print(c.execute('pragma integrity_check').fetchone()[0])
+except Exception as e:
+    print('ERR', e)
+"""
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True).stdout.split("\n")
+    if out[0].startswith("ERR") or len(out) < 2 or out[1] != "ok":
+        return None
+    return int(out[0])
+
+
+def read_key(path, key, pragmas=()):
+    """Row count read with SQLite3 Multiple Ciphers and the key, or None."""
+    code = f"""
+import sqlite3
+try:
+    c = sqlite3.connect({path!r})
+    for p in {list(pragmas)!r}:
+        c.execute(p).fetchall()
+    c.execute("PRAGMA key=" + repr({key!r})).fetchall()
+    n = c.execute('select count(*) from t').fetchone()[0]
+    ic = c.execute('pragma integrity_check').fetchone()[0]
+    print(n if ic == 'ok' else 'BAD')
+except Exception as e:
+    print('ERR', e)
+"""
+    out = mc_python(code).strip()
+    return int(out) if out.isdigit() else None
+
+
+class Wrapped:
+    def __init__(self, rc, out, err, asks):
+        self.rc, self.out, self.err, self.asks = rc, out, err, asks
+
+    def kinds(self):
+        return [a.split("\t")[0] for a in self.asks]
+
+
+def run_wrapped(argv, answers="", opts=(), env_extra=None, cwd=None, timeout=120, ui_askpass=True, stdin=None):
+    log = os.path.join(WORK, "ask.log")
+    for f in (log, log + ".count"):
+        if os.path.exists(f):
+            os.remove(f)
+    env = base_env()
+    env["ASKPASS_LOG"] = log
+    env["ASKPASS_ANSWERS"] = answers
+    if env_extra:
+        env.update(env_extra)
+    cmd = [RUN, "-v"] + (["--askpass=" + ASKPASS] if ui_askpass else []) + list(opts) + ["--"] + list(argv)
+    r = subprocess.run(cmd, env=env, cwd=cwd or WORK, capture_output=True, text=True, timeout=timeout,
+                       stdin=stdin if stdin is not None else subprocess.DEVNULL, start_new_session=True)
+    asks = open(log).read().splitlines() if os.path.exists(log) else []
+    if "Sanitizer" in r.stderr or "runtime error:" in r.stderr:
+        check(False, "sanitizer report", r.stderr[-2000:])
+    return Wrapped(r.returncode, r.stdout, r.stderr, asks)
+
+
+def py_app(code):
+    return [sys.executable, "-c", code]
+
+
+READ_APP = """
+import sqlite3, sys
+for f in sys.argv[1:]:
+    c = sqlite3.connect(f)
+    print(c.execute('select count(*) from t').fetchone()[0])
+"""
+
+WRITE_APP = """
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])          # default: implicit BEGIN before the INSERT
+c.execute("INSERT INTO t(x) VALUES('written')")
+c.commit()
+print(c.execute('select count(*) from t').fetchone()[0])
+print(c.execute('pragma journal_mode').fetchone()[0])
+"""
+
+# Formats to detect: (name, pragmas used to create the database)
+FORMATS = [
+    ("chacha20", ["PRAGMA cipher='chacha20'"]),
+    ("chacha20-legacy(sqleet)", ["PRAGMA cipher='chacha20'", "PRAGMA legacy=1"]),
+    ("sqlcipher(v4 mc-format)", ["PRAGMA cipher='sqlcipher'"]),
+    ("sqlcipher-legacy4(SQLCipher 4)", ["PRAGMA cipher='sqlcipher'", "PRAGMA legacy=4"]),
+    ("sqlcipher-legacy3(SQLCipher 3)", ["PRAGMA cipher='sqlcipher'", "PRAGMA legacy=3"]),
+    ("sqlcipher-legacy1", ["PRAGMA cipher='sqlcipher'", "PRAGMA legacy=1"]),
+    ("aes128cbc", ["PRAGMA cipher='aes128cbc'"]),
+    ("aes256cbc", ["PRAGMA cipher='aes256cbc'"]),
+    ("aes256cbc-legacy(wxSQLite3)", ["PRAGMA cipher='aes256cbc'", "PRAGMA legacy=1"]),
+    ("aes128cbc-legacy(wxSQLite3)", ["PRAGMA cipher='aes128cbc'", "PRAGMA legacy=1"]),
+    ("rc4(System.Data.SQLite)", ["PRAGMA cipher='rc4'"]),
+    ("ascon128", ["PRAGMA cipher='ascon128'"]),
+    ("aegis(default aegis-256)", ["PRAGMA cipher='aegis'"]),
+    ("aegis-128l", ["PRAGMA cipher='aegis'", "PRAGMA algorithm='aegis-128l'"]),
+    ("aes256gcm(argon2)", ["PRAGMA cipher='aes256gcm'"]),
+    ("aes256gcm(pbkdf2)", ["PRAGMA cipher='aes256gcm'", "PRAGMA kdf='pbkdf2-hmac-sha512'"]),
+    ("aes256gcm(xaes)", ["PRAGMA cipher='aes256gcm'", "PRAGMA algorithm='xaes-256-gcm'"]),
+]
+
+
+def test_detect():
+    print("detect: open encrypted databases of each format, password asked once")
+    for i, (name, pragmas) in enumerate(FORMATS):
+        path = os.path.join(WORK, f"fmt{i}.db")
+        create_db(path, pragmas, key=f"pw{i}", rows=20)
+        t0 = time.time()
+        w = run_wrapped(py_app(READ_APP) + [path], answers=f"pw{i}")
+        dt = time.time() - t0
+        m = re.search(r"detected format (\S+)", w.err)
+        timings.append((name, dt, m.group(1) if m else "-"))
+        check(w.rc == 0 and w.out.strip() == "20" and len(w.asks) == 1,
+              f"{name}: detected as {m.group(1) if m else '?'} in {dt:.2f}s", w.err[-400:])
+    # wrong password: the time of a full round of tries for the worst header class
+    path = os.path.join(WORK, "fmt-wrong.db")
+    create_db(path, ["PRAGMA cipher='aes256gcm'"], key="right", rows=5)
+    t0 = time.time()
+    w = run_wrapped(py_app(READ_APP) + [path], answers="wrong|right")
+    timings.append(("aes256gcm: one wrong password (all 28-byte formats)", time.time() - t0, ""))
+    path = os.path.join(WORK, "fmt-wrong2.db")
+    create_db(path, ["PRAGMA cipher='sqlcipher'", "PRAGMA legacy=4"], key="right", rows=5)
+    t0 = time.time()
+    w = run_wrapped(py_app(READ_APP) + [path], answers="wrong|right")
+    timings.append(("legacy header: one wrong password (all legacy formats)", time.time() - t0, ""))
+
+
+def test_once_per_file():
+    print("prompt once: same file opened 3 times, a second file with the same password")
+    a = os.path.join(WORK, "once-a.db")
+    b = os.path.join(WORK, "once-b.db")
+    create_db(a, ["PRAGMA cipher='chacha20'"], key="same", rows=7)
+    create_db(b, ["PRAGMA cipher='sqlcipher'", "PRAGMA legacy=4"], key="same", rows=8)
+    w = run_wrapped(py_app(READ_APP) + [a, a, a, b], answers="same")
+    check(w.rc == 0 and w.out.split() == ["7", "7", "7", "8"], "all reads succeed", w.err)
+    check(len(w.asks) == 1, f"asked once ({len(w.asks)})")
+    check("remembered password" in w.err and "password entered earlier" in w.err, "remembered / reused", w.err)
+
+
+def test_wrong_password():
+    print("wrong password: asked again; three wrong ones fail with a clear error")
+    p = os.path.join(WORK, "wrong.db")
+    create_db(p, ["PRAGMA cipher='chacha20'"], key="right", rows=3)
+    w = run_wrapped(py_app(READ_APP) + [p], answers="bad|right")
+    check(w.rc == 0 and w.out.strip() == "3" and len(w.asks) == 2, "second attempt opens", w.err)
+    check("Wrong password" in w.asks[1] if len(w.asks) > 1 else False, "second prompt says why")
+    w = run_wrapped(py_app(READ_APP) + [p], answers="bad1|bad2|bad3|right")
+    check(w.rc != 0 and len(w.asks) == 3, "fails after 3 attempts", f"rc={w.rc} asks={len(w.asks)}")
+    check("wrong password for" in w.err, "error message names the reason", w.err[-300:])
+
+
+def test_cancel():
+    print("cancel: encrypted database stays unopened with an error")
+    p = os.path.join(WORK, "cancel.db")
+    create_db(p, ["PRAGMA cipher='chacha20'"], key="right", rows=3)
+    w = run_wrapped(py_app(READ_APP) + [p], answers="CANCEL")
+    check(w.rc != 0 and "cancelled" in w.err, "open fails, message says cancelled", w.err[-300:])
+
+
+def check_encrypted(path, key, rows, what):
+    check(read_plain(path) is None, f"{what}: system SQLite can't read it")
+    n = read_key(path, key)
+    check(n == rows, f"{what}: readable with the new password ({n} rows)")
+
+
+def test_encrypt_rollback():
+    print("encrypt on first write: rollback journal database, Python's implicit BEGIN")
+    p = os.path.join(WORK, "enc-rj.db")
+    create_db(p, rows=200, blob=500)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="encrypt|newpw|newpw")
+    check(w.rc == 0 and w.out.split() == ["201", "delete"], "write succeeded", w.out + w.err)
+    check(w.kinds() == ["choice", "newpassword", "repeat"], f"asked: {w.kinds()}")
+    check_encrypted(p, "newpw", 201, "rollback")
+    check(not os.path.exists(p + "-journal"), "no journal left")
+    # The next run asks for the password, not the question
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="newpw")
+    check(w.rc == 0 and w.out.split()[0] == "202" and w.kinds() == ["password"], "reopen: password only", w.err)
+
+
+def test_encrypt_wal():
+    print("encrypt on first write: WAL database (WAL left for the rekey, restored)")
+    p = os.path.join(WORK, "enc-wal.db")
+    create_db(p, rows=200, blob=500, wal=True)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="encrypt|walpw|walpw")
+    check(w.rc == 0 and w.out.split() == ["201", "wal"], "write succeeded, still WAL", w.out + w.err)
+    check_encrypted(p, "walpw", 201, "WAL")
+    with open(p, "rb") as f:
+        h = f.read(24)
+    check(h[18] == 2 and h[19] == 2, "file header says WAL")
+
+
+def test_encrypt_new():
+    print("encrypt on first write: new database created by the program")
+    p = os.path.join(WORK, "enc-new.db")
+    for s in ("", "-journal"):
+        if os.path.exists(p + s):
+            os.remove(p + s)
+    app = """
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, x)")
+c.executemany("INSERT INTO t(x) VALUES(?)", [(i,) for i in range(10)])
+c.commit()
+print(c.execute('select count(*) from t').fetchone()[0])
+"""
+    w = run_wrapped(py_app(app) + [p], answers="encrypt|newdb|newdb")
+    check(w.rc == 0 and w.out.strip() == "10", "program ran", w.err)
+    check_encrypted(p, "newdb", 10, "new database")
+    print("encrypt on first write: new WAL database (PRAGMA journal_mode=WAL first)")
+    p = os.path.join(WORK, "enc-new-wal.db")
+    for s in ("", "-journal", "-wal", "-shm"):
+        if os.path.exists(p + s):
+            os.remove(p + s)
+    app2 = app.replace('c = sqlite3.connect(sys.argv[1])', 'c = sqlite3.connect(sys.argv[1])\nc.execute("PRAGMA journal_mode=WAL")')
+    w = run_wrapped(py_app(app2) + [p], answers="encrypt|newwal|newwal")
+    check(w.rc == 0 and w.out.strip() == "10", "program ran", w.err)
+    check_encrypted(p, "newwal", 10, "new WAL database")
+
+
+def test_later_never():
+    print("not now: stays plaintext, asked once per process; never: recorded")
+    p = os.path.join(WORK, "later.db")
+    create_db(p, rows=5)
+    app = WRITE_APP.replace('c.commit()', 'c.commit()\nc.execute("INSERT INTO t(x) VALUES(2)"); c.commit()')
+    w = run_wrapped(py_app(app) + [p], answers="later")
+    check(w.rc == 0 and w.out.split()[0] == "7" and len(w.asks) == 1, "two writes, one question", w.err)
+    check(read_plain(p) == 7, "still plaintext")
+    dec = os.path.join(WORK, "decisions")
+    if os.path.exists(dec):
+        os.remove(dec)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="never")
+    check(w.rc == 0 and read_plain(p) == 8, "never: plaintext write")
+    check(os.path.exists(dec) and os.path.realpath(p) in open(dec).read(), "recorded in the decisions file")
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="encrypt|x|x")
+    check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 9, "next run: not asked")
+
+
+def test_password_mismatch():
+    print("new password typed differently twice: asked again")
+    p = os.path.join(WORK, "mismatch.db")
+    create_db(p, rows=5)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="encrypt|aaa|bbb|ccc|ccc")
+    check(w.rc == 0 and w.kinds() == ["choice", "newpassword", "repeat", "newpassword", "repeat"], f"asked: {w.kinds()}")
+    check_encrypted(p, "ccc", 6, "mismatch")
+
+
+def test_policy():
+    print("policy: excluded directory, include list")
+    d = os.path.join(WORK, "excl")
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, "x.db")
+    create_db(p, rows=5)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="encrypt|x|x", opts=["--exclude=" + d])
+    check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 6, "excluded: not asked, plaintext", w.err)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="encrypt|x|x", opts=["--include=" + os.path.join(WORK, "other")])
+    check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 7, "not included: not asked", w.err)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="x", opts=["--encrypt=never"])
+    check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 8, "--encrypt=never")
+
+
+def test_no_ui():
+    print("no UI at all (no terminal, no display, no askpass): fail safe")
+    p = os.path.join(WORK, "noui-enc.db")
+    create_db(p, ["PRAGMA cipher='chacha20'"], key="k", rows=3)
+    w = run_wrapped(py_app(READ_APP) + [p], ui_askpass=False)
+    check(w.rc != 0 and "no way to ask for the password" in w.err, "encrypted: open fails with reason", w.err[-300:])
+    q = os.path.join(WORK, "noui-plain.db")
+    create_db(q, rows=3)
+    w = run_wrapped(py_app(WRITE_APP) + [q], ui_askpass=False)
+    check(w.rc == 0 and read_plain(q) == 4 and "stays unencrypted" in w.err, "plaintext: write done, warned", w.err[-300:])
+    w = run_wrapped(py_app(WRITE_APP) + [q], ui_askpass=False, opts=["--encrypt=always"])
+    check(w.rc != 0 and "SQLITE3MC_RUN_ENCRYPT=always" in w.err and read_plain(q) == 4, "--encrypt=always: write refused",
+          w.err[-300:])
+
+
+def test_always_cancel():
+    print("--encrypt=always: no question; cancel makes the write fail")
+    p = os.path.join(WORK, "always.db")
+    create_db(p, rows=3)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="CANCEL", opts=["--encrypt=always"])
+    check(w.rc != 0 and "cancelled" in w.err and read_plain(p) == 3, "write refused, nothing written", w.err[-300:])
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="al|al", opts=["--encrypt=always"])
+    check(w.rc == 0 and w.kinds() == ["newpassword", "repeat"], "no question, encrypted", w.err)
+    check_encrypted(p, "al", 4, "always")
+
+
+def test_busy_connection():
+    print("busy connection: a SELECT still running during the first write -> postponed, encrypted later")
+    p = os.path.join(WORK, "busy.db")
+    create_db(p, rows=10)
+    app = """
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1], isolation_level=None)
+cur = c.execute('select id from t')
+cur.fetchone()                                  # statement still active
+c.execute("INSERT INTO t(x) VALUES('during select')")
+cur.fetchall()
+c.execute("INSERT INTO t(x) VALUES('after')")   # idle now
+print(c.execute('select count(*) from t').fetchone()[0])
+"""
+    w = run_wrapped(py_app(app) + [p], answers="encrypt|busy|busy")
+    check(w.rc == 0 and w.out.strip() == "12", "both writes done", w.err)
+    check("postponed" in w.err, "postponement reported")
+    check_encrypted(p, "busy", 12, "busy")
+
+
+def test_attach():
+    print("ATTACH: an encrypted database attached to a plaintext one")
+    a = os.path.join(WORK, "att-main.db")
+    b = os.path.join(WORK, "att-aux.db")
+    create_db(a, rows=2)
+    create_db(b, ["PRAGMA cipher='aegis'"], key="auxpw", rows=4)
+    app = f"""
+import sqlite3
+c = sqlite3.connect({a!r})
+c.execute("ATTACH ? AS aux", ({b!r},))
+print(c.execute('select count(*) from main.t').fetchone()[0], c.execute('select count(*) from aux.t').fetchone()[0])
+"""
+    w = run_wrapped(py_app(app), answers="auxpw")
+    check(w.rc == 0 and w.out.split() == ["2", "4"] and len(w.asks) == 1, "attached and read", w.err)
+
+
+def test_tty():
+    print("terminal prompt (pty): echo off, prompt shows the file")
+    p = os.path.join(WORK, "tty.db")
+    create_db(p, ["PRAGMA cipher='chacha20'"], key="ttypw", rows=6)
+    env = base_env()
+    env["TERM"] = "dumb"
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(RUN, [RUN, sys.executable, "-c", READ_APP, p], env)
+    out = b""
+    sent = False
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        r, _, _ = select.select([fd], [], [], 0.5)
+        if r:
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            out += data
+            if not sent and b"Password:" in out:
+                os.write(fd, b"ttypw\n")
+                sent = True
+    _, status = os.waitpid(pid, 0)
+    text = out.decode(errors="replace")
+    check(sent and os.WEXITSTATUS(status) == 0 and text.strip().endswith("6"), "password read from the terminal", text[-300:])
+    check("ttypw" not in text, "password not echoed")
+    check(p in text, "prompt names the database")
+
+
+def test_static_detection():
+    print("programs the wrapper can't affect are recognized")
+    src = os.path.join(WORK, "static.c")
+    with open(src, "w") as f:
+        f.write('#include "sqlite3.h"\n#include <stdio.h>\nint main(){printf("%s\\n", sqlite3_libversion());return 0;}\n')
+    exe = os.path.join(WORK, "static-app")
+    amalg = os.path.join(HERE, "..", "..", "src")
+    r = subprocess.run(["gcc", "-O0", "-w", "-I", amalg, src, os.path.join(amalg, "sqlite3.c"), "-o", exe, "-lpthread", "-lm"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        check(False, "build static test program", r.stderr[-300:])
+        return
+    w = run_wrapped([exe])
+    check("contains its own copy of SQLite" in w.err, "statically linked SQLite: warning", w.err)
+    r = subprocess.run([RUN, "--check", exe], capture_output=True, text=True)
+    check(r.returncode == 1, "--check exits 1")
+    r = subprocess.run([RUN, "--check", sys.executable], capture_output=True, text=True)
+    check(r.returncode == 0, "--check python3 exits 0", r.stderr)
+
+
+def test_children():
+    print("child processes: wrapped by default (and ask for themselves), --no-children")
+    p = os.path.join(WORK, "child.db")
+    create_db(p, ["PRAGMA cipher='chacha20'"], key="childpw", rows=4)
+    app = f"""
+import subprocess, sys
+r = subprocess.run([sys.executable, "-c", {READ_APP!r}, {p!r}], capture_output=True, text=True)
+print(r.stdout.strip() or 'ERR')
+"""
+    w = run_wrapped(py_app(app), answers="childpw")
+    check(w.out.strip() == "4" and len(w.asks) == 1, "child wrapped, asked once", w.err)
+    w = run_wrapped(py_app(app), answers="childpw", opts=["--no-children"])
+    check(w.out.strip() == "ERR" and len(w.asks) == 0, "--no-children: child uses the system SQLite", w.out + w.err)
+
+
+TESTS = [test_detect, test_once_per_file, test_wrong_password, test_cancel, test_encrypt_rollback,
+         test_encrypt_wal, test_encrypt_new, test_later_never, test_password_mismatch, test_policy,
+         test_no_ui, test_always_cancel, test_busy_connection, test_attach, test_tty, test_static_detection,
+         test_children]
+
+
+def main():
+    os.makedirs(WORK, exist_ok=True)
+    r = subprocess.run(["cc", "-O1", "-o", ASKPASS, os.path.join(HERE, "askpass-test.c")], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stderr)
+        sys.exit(2)
+    for t in TESTS:
+        if ONLY and not any(o in t.__name__ for o in ONLY):
+            continue
+        t()
+    if timings:
+        print("\ntimings (process start to exit, including the prompts):")
+        for name, dt, det in timings:
+            print(f"  {dt:6.2f}s  {name}  {det}")
+    print(f"\n{passed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+main()
