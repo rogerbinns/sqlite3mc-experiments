@@ -18,10 +18,19 @@ AM_MAINTAINER_MODE([enable])
 AM_SILENT_RULES([yes])
 
 LT_INIT()
+
 dnl All sources are C. (Before, configure required a C++ compiler and ran its
 dnl checks in C++ mode, so it failed on systems without one.)
 AC_PROG_CC
 AC_LANG(C)
+
+dnl dlopen() is in libdl on Linux (glibc before 2.34) and Solaris, in libc on
+dnl the BSDs and macOS, where there is no libdl to link with.
+DL_LIBS=
+mc_save_LIBS=$LIBS
+AC_SEARCH_LIBS([dlopen], [dl], [test "x$ac_cv_search_dlopen" = "xnone required" || DL_LIBS=$ac_cv_search_dlopen])
+LIBS=$mc_save_LIBS
+AC_SUBST([DL_LIBS])
 
 AC_ARG_ENABLE(sqlite-debug,
     [  --enable-sqlite-debug  Enable SQLite Debug assertions

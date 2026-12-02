@@ -31,7 +31,7 @@ if HOST_WINDOWS
 AM_CFLAGS += -DSQLITE_API=__declspec\(dllexport\)
 AM_LDFLAGS =
 else
-AM_LDFLAGS = -pthread -ldl -lm
+AM_LDFLAGS = -pthread $(DL_LIBS) -lm
 endif
 
 if HAVE_ZLIB
@@ -136,7 +136,7 @@ if USE_OS_RNG
 lib@SQLITE3MC_LIBNAME@_la_LIBADD += -lbcrypt
 endif
 else
-lib@SQLITE3MC_LIBNAME@_la_LIBADD = -ldl -lm
+lib@SQLITE3MC_LIBNAME@_la_LIBADD = $(DL_LIBS) -lm
 endif
 lib@SQLITE3MC_LIBNAME@_la_LIBADD += $(CRYPTO_LIBS)
 
@@ -154,7 +154,7 @@ if HOST_WINDOWS
 sqlite3shell_LDADD =
 sqlite3shell_LDFLAGS =
 else
-sqlite3shell_LDADD =  $(SHELL_LIBS) -ldl -lm
+sqlite3shell_LDADD =  $(SHELL_LIBS) $(DL_LIBS) -lm
 sqlite3shell_LDFLAGS = -pthread
 endif
 sqlite3shell_LDADD += $(CRYPTO_LIBS)
