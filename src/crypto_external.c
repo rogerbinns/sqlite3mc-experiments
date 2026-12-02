@@ -299,11 +299,12 @@ mcCryptoSelfTest(const char** pFailed)
 
 #if !MC_CRYPTO_IS(SQLITE3MC_CRYPTO_RC4, BUNDLED)
   {
-    /* Key "Key", plaintext "Plaintext" */
-    unsigned char rc4Key[3] = { 'K', 'e', 'y' };
-    memcpy(out, "Plaintext", 9);
-    sqlite3mcRC4(rc4Key, 3, out, 9, out);
-    ok = ok && mcKatCheck(out, "bbf316e8d940af0ad3", 9);
+    /* RFC 6229, 128-bit key 0x0102...10, key stream offset 0 */
+    unsigned char rc4Key[16];
+    for (j = 0; j < 16; ++j) rc4Key[j] = (unsigned char) (j + 1);
+    memset(out, 0, 16);
+    sqlite3mcRC4(rc4Key, 16, out, 16, out);
+    ok = ok && mcKatCheck(out, "9ac7cc9a609d1ef7b2932899cde41b97", 16);
   }
   if (!ok && failed == NULL) failed = "RC4";
 #endif

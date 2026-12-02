@@ -887,15 +887,17 @@ static void testRc4(void)
 {
   static const struct { const char* key; const char* plaintext; const char* ciphertext; } rc4Vectors[] =
   {
-    { "Key", "Plaintext", "bbf316e8d940af0ad3" },
-    { "Wiki", "pedia", "1021bf0420" },
+    /* libgcrypt refuses keys shorter than 5 bytes; the cipher schemes use 16-byte keys */
+    { "\x01\x02\x03\x04\x05", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "b2396305f03dc027ccc3524a0a1118a8" }, /* RFC 6229 */
+    { "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10",
+      "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "9ac7cc9a609d1ef7b2932899cde41b97" },                       /* RFC 6229 */
     { "Secret", "Attack at dawn", "45a01f645fc35b383552544b9bf5" }
   };
   unsigned char buffer[32];
   int failures = 0, i;
   for (i = 0; i < ARRAY_COUNT(rc4Vectors); i++)
   {
-    size_t n = strlen(rc4Vectors[i].plaintext);
+    size_t n = strlen(rc4Vectors[i].ciphertext) / 2;
     memcpy(buffer, rc4Vectors[i].plaintext, n);
     sqlite3mcRC4((unsigned char*) rc4Vectors[i].key, (int) strlen(rc4Vectors[i].key), buffer, (int) n, buffer);
     failures += checkHex(buffer, rc4Vectors[i].ciphertext, n, "RC4", rc4Vectors[i].key);
