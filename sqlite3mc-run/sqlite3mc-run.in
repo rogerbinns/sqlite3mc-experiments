@@ -38,6 +38,9 @@ Options:
   --backup                         keep a plaintext copy <db>.sqlite3mc-backup
                                    before encrypting (data safety over secrecy)
   --no-children                    programs started by program use the system SQLite
+  --sourceid-compat                report the source id of the system library from
+                                   sqlite3_sourceid() (automatic for the sqlite3 shell,
+                                   which refuses to run with another SQLite version)
   --tries=N                        password attempts per database (default 3)
   -v, --verbose                    report what happens on standard error
   --check                          only report whether program can be wrapped
@@ -55,6 +58,7 @@ EOF
 warn() { printf '%s: %s\n' "$me" "$*" >&2; }
 
 check_only=0
+sourceid_compat=0
 verbose=${SQLITE3MC_RUN_VERBOSE:-0}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -69,6 +73,7 @@ while [ $# -gt 0 ]; do
     --tries=*)     SQLITE3MC_RUN_TRIES=${1#*=}; export SQLITE3MC_RUN_TRIES ;;
     --backup)      SQLITE3MC_RUN_BACKUP=1; export SQLITE3MC_RUN_BACKUP ;;
     --no-children) SQLITE3MC_RUN_CHILDREN=0; export SQLITE3MC_RUN_CHILDREN ;;
+    --sourceid-compat) sourceid_compat=1 ;;
     -v|--verbose)  verbose=1 ;;
     --check)       check_only=1 ;;
     -h|--help)     usage; exit 0 ;;
@@ -159,6 +164,21 @@ check_binary "$prog"
 if [ $check_only = 1 ]; then
   [ $problems = 0 ] && echo "$me: $prog can be run with $lib" || echo "$me: see the warnings above"
   exit $problems
+fi
+
+# The sqlite3 shell compares sqlite3_sourceid() with the version it was compiled for
+case "$(basename "$prog")" in sqlite3|sqlite3-*) sourceid_compat=1 ;; esac
+if [ $sourceid_compat = 1 ] && [ -z "$SQLITE3MC_RUN_SOURCEID" ]; then
+  syslib=
+  case "$os" in
+    Darwin) syslib=$(otool -L "$prog" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*libsqlite3[^ ]*\).*/\1/p' | head -n 1) ;;
+    *)      syslib=$(ldd "$prog" 2>/dev/null | sed -n 's/.*libsqlite3\.so[^ ]* => \([^ ]*\).*/\1/p' | head -n 1) ;;
+  esac
+  if [ -n "$syslib" ] && [ -f "$syslib" ]; then
+    SQLITE3MC_RUN_SOURCEID=$(LC_ALL=C grep -a -o -m 1 -E '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9a-f]{40,}' "$syslib" | head -n 1)
+    [ -n "$SQLITE3MC_RUN_SOURCEID" ] && export SQLITE3MC_RUN_SOURCEID
+    [ "$verbose" = 1 ] && warn "reporting the source id of $syslib ($SQLITE3MC_RUN_SOURCEID) for the shell's version check"
+  fi
 fi
 
 # Decisions ("never encrypt this file") are kept in the user's configuration directory

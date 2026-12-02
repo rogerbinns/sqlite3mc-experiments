@@ -36,6 +36,10 @@ FEATURE_FLAGS ?= \
 MC_CFLAGS := -I$(SRC) -I$(SRC)/aegis/include -I$(SRC)/argon2/include $(FEATURE_FLAGS) \
   -DSQLITE_EXTRA_INIT=sqlite3mc_run_init $(EXTRA_CFLAGS)
 
+# sqlite3_sourceid() is provided by mcrun.c, which can report the source id of the
+# system library instead (SQLITE3MC_RUN_SOURCEID, for the sqlite3 shell's version check)
+AMALG_CFLAGS := -Dsqlite3_sourceid=sqlite3mc_run_real_sourceid
+
 ifeq ($(OS),Darwin)
 LIBNAME   := libsqlite3.dylib
 LIB_LDFLAGS := -dynamiclib -install_name @rpath/libsqlite3.dylib -compatibility_version 9.0.0 -current_version 9.6.0
@@ -57,7 +61,7 @@ $(BUILDDIR):
 	mkdir -p $@
 
 $(BUILDDIR)/sqlite3mc.o: $(SRC)/sqlite3mc.c $(wildcard $(SRC)/*.c $(SRC)/*.h) | $(BUILDDIR)
-	$(CC) $(CFLAGS) -fPIC $(VIS) $(MC_CFLAGS) -w -c $< -o $@
+	$(CC) $(CFLAGS) -fPIC $(VIS) $(MC_CFLAGS) $(AMALG_CFLAGS) -w -c $< -o $@
 
 $(BUILDDIR)/mcrun.o: mcrun.c mcrun.h $(SRC)/sqlite3mc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -fPIC $(VIS) $(MC_CFLAGS) -Wall -Wextra -c $< -o $@
@@ -85,7 +89,7 @@ $(WINDIR):
 	mkdir -p $@
 
 $(WINDIR)/sqlite3mc.o: $(SRC)/sqlite3mc.c $(wildcard $(SRC)/*.c $(SRC)/*.h) | $(WINDIR)
-	$(MINGW_CC) $(CFLAGS) $(MC_CFLAGS) -DSQLITE_API='__declspec(dllexport)' -w -c $< -o $@
+	$(MINGW_CC) $(CFLAGS) $(MC_CFLAGS) $(AMALG_CFLAGS) -DSQLITE_API='__declspec(dllexport)' -w -c $< -o $@
 
 $(WINDIR)/mcrun.o: mcrun.c mcrun.h | $(WINDIR)
 	$(MINGW_CC) $(CFLAGS) $(MC_CFLAGS) -DSQLITE_API='__declspec(dllexport)' -Wall -c $< -o $@

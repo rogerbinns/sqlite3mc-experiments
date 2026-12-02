@@ -1110,6 +1110,33 @@ static int mcWriteHook(void* pArg, sqlite3* db, const char* zSchema, const char*
   return SQLITE_OK;
 }
 
+/* ------------------------------------------------------------ source id */
+
+/*
+** The sqlite3 command line shell refuses to run with a library whose
+** sqlite3_sourceid() differs in the first 60 characters from the one it was
+** compiled with ("SQLite header and source version mismatch"). The launcher
+** can pass the source id of the system library in SQLITE3MC_RUN_SOURCEID
+** (option --sourceid-compat, automatic for programs named sqlite3); only
+** this string changes, sqlite3_libversion() and sqlite_version() still
+** report the real version. The amalgamation's own function is renamed to
+** sqlite3mc_run_real_sourceid by the Makefile.
+*/
+const char* sqlite3mc_run_real_sourceid(void);
+
+SQLITE_API const char* sqlite3_sourceid(void)
+{
+  static const char* zCompat = NULL;
+  static int checked = 0;
+  if (!checked)
+  {
+    const char* z = mcOsGetenv("SQLITE3MC_RUN") ? mcOsGetenv("SQLITE3MC_RUN_SOURCEID") : NULL;
+    zCompat = (z != NULL && strlen(z) >= 60) ? z : NULL;
+    checked = 1;
+  }
+  return zCompat ? zCompat : sqlite3mc_run_real_sourceid();
+}
+
 /* ------------------------------------------------------------ initialization */
 
 static void mcAtExit(void)
