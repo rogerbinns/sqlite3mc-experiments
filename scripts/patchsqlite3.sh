@@ -76,6 +76,9 @@ stage lock-btree-mutex-mcdb 1 sed '/^static void lockBtreeMutex(Btree \*p){/!{p;
 stage btree-enterall-mcdb 1 sed '/^SQLITE_PRIVATE void sqlite3BtreeEnterAll(sqlite3 \*db){$/{n;/^[[:space:]]*int i;$/{n;n;n;n;s|$|\n      if (p->pBt->pPager) p->pBt->pPager->mcDb = p->db;|}}'
 stage backup-compat-check 1 sed '/Lock the source database handle./!{p;d;};n;n;n;n;n;n;n;n;n;n;a \  \/\* Check whether databases are compatible with backup \*\/\n  if (!sqlite3mcIsBackupSupported(pSrcDb, zSrcDb, pDestDb, zDestDb)){\n    sqlite3ErrorWithMsg(pDestDb, SQLITE_ERROR, \"backup is not supported with incompatible source and target databases\");\n    sqlite3_mutex_leave(pDestDb->mutex);\n    sqlite3_mutex_leave(pSrcDb->mutex);\n    return NULL;\n  }\n'
 stage vacuum-pagesize 1 sed '/nRes = sqlite3BtreeGetRequestedReserve(pMain)/a \\n  \/\* A VACUUM cannot change the pagesize of an encrypted database. \*\/\n  if( db->nextPagesize ){\n    extern void sqlite3mcCodecGetKey(sqlite3*, int, void**, int*);\n    int nKey;\n    char *zKey;\n    sqlite3mcCodecGetKey(db, iDb, (void**)&zKey, &nKey);\n    if( nKey ) db->nextPagesize = 0;\n  }'
+# Hooks for transparent encryption (src/codechooks.c): let the plaintext write hook run before a statement starts
+stage before-step-prototype 1 sed '/^SQLITE_PRIVATE int sqlite3mc_builtin_extensions(sqlite3\* db);/a SQLITE_PRIVATE int sqlite3mcBeforeStep(sqlite3_stmt* pStmt);'
+stage before-step-call 1 sed '/^  while( (rc = sqlite3Step(v))==SQLITE_SCHEMA$/i \  \/\* Plaintext write hook of SQLite3 Multiple Ciphers (may encrypt the database first) \*\/\n  if( (rc = sqlite3mcBeforeStep(pStmt))!=SQLITE_OK ){\n    rc = sqlite3ApiExit(db, rc);\n    sqlite3_mutex_leave(db->mutex);\n    return rc;\n  }'
 
 if [ "$NFAIL" -ne 0 ]; then
   die "$NFAIL of $NSTAGE patch stage(s) did not apply as expected; no output written"

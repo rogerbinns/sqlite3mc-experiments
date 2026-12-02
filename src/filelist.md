@@ -27,7 +27,7 @@ The following files constitute the kernel of the **SQLite3 Multiple Ciphers** en
 | cipher_sds_rc4.c   | Implementation of the **System.Data.SQLite RC4** encryption extension |
 | codec_algos.c      | Implementation of the encryption algorithms |
 | codecext.c         | Implementation of the **SQLite3** codec API |
-| codechooks.c       | Hooks for transparent encryption (key hook) |
+| codechooks.c       | Key hook and plaintext write hook for transparent encryption |
 | rekeyvacuum.c      | Adjusted VACUUM function for use on rekeying a database file |
 | sqlite3mc.c        | _Amalgamation_ of the complete **SQLite3 Multiple Ciphers** encryption extension |
 | sqlite3mc.h        | Header for the additional API functions of the **SQLite3 Multiple Ciphers** encryption extension |

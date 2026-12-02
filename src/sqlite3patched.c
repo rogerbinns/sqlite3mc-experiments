@@ -14782,6 +14782,7 @@ SQLITE_PRIVATE void sqlite3mcInitMemoryMethods();
 SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3*, const char*, sqlite3*, const char*);
 SQLITE_PRIVATE void sqlite3mcCodecGetKey(sqlite3* db, int nDb, void** zKey, int* nKey);
 SQLITE_PRIVATE int sqlite3mc_builtin_extensions(sqlite3* db);
+SQLITE_PRIVATE int sqlite3mcBeforeStep(sqlite3_stmt* pStmt);
 
 /************** End of sqlite3.h *********************************************/
 /************** Continuing where we left off in sqliteInt.h ******************/
@@ -94276,6 +94277,12 @@ SQLITE_API int sqlite3_step(sqlite3_stmt *pStmt){
   }
   db = v->db;
   sqlite3_mutex_enter(db->mutex);
+  /* Plaintext write hook of SQLite3 Multiple Ciphers (may encrypt the database first) */
+  if( (rc = sqlite3mcBeforeStep(pStmt))!=SQLITE_OK ){
+    rc = sqlite3ApiExit(db, rc);
+    sqlite3_mutex_leave(db->mutex);
+    return rc;
+  }
   while( (rc = sqlite3Step(v))==SQLITE_SCHEMA
          && cnt++ < SQLITE_MAX_SCHEMA_RETRY ){
     int savedPc = v->pc;
