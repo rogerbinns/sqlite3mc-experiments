@@ -4,8 +4,8 @@
 ** A page of the database that was written has a nonce and a MAC, so its raw
 ** form is never all zero. SQLite, however, reads pages that were never written
 ** (pages behind the end of the database in a write transaction, for example
-** after it moved pages in auto-vacuum mode) and expects zeros. The VFS must
-** tell the two cases apart:
+** after it moved pages in auto-vacuum mode) and expects zeros. The pager hook
+** that decrypts pages (sqlite3mcPagerDecrypt) must tell the two cases apart:
 **
 **   gap      a page that was never written is read as zeros without an error,
 **            even if a savepoint or VACUUM wrote page 1 with a larger size
@@ -18,8 +18,9 @@
 **            to a savepoint.
 **   eof      a page behind the end of the file is never read as zeros, unless
 **            the file is empty or it is behind the database size in a write
-**            transaction. In WAL mode the main file can be shorter than the
-**            database, and a truncated file must not go unnoticed.
+**            transaction. In rollback mode the database ends with the file.
+**            In WAL mode the main file can be shorter than the database, and
+**            a truncated file must not go unnoticed.
 **
 ** The ciphers without MAC (for example aes128cbc) cannot tell a zero page from damage
 ** and are not tested.
@@ -259,28 +260,42 @@ static void testDamage(const char* cipher)
 }
 
 /*
-** EOF test: reading behind the end of the main file
+** EOF test: read the first page behind the end of the main file through the
+** pager, in a read transaction. Returns SQLITE_RANGE if that page is not part
+** of the database: SQLite never reads it then.
 */
-static int readBehindEof(sqlite3* db, int pageSize, int nPagesBehind)
+static int readBehindEof(sqlite3* db, int pageSize)
 {
   sqlite3_file* file = NULL;
   sqlite3_int64 size = 0;
-  unsigned char* buf = (unsigned char*) calloc(1, pageSize);
+  Btree* pBt = db->aDb[0].pBt;
   int rc = sqlite3_file_control(db, "main", SQLITE_FCNTL_FILE_POINTER, &file);
-  if (rc == SQLITE_OK && file != NULL && file->pMethods != NULL && buf != NULL)
+  if (rc != SQLITE_OK || file == NULL || file->pMethods == NULL) return SQLITE_ERROR;
+  rc = file->pMethods->xFileSize(file, &size);
+  if (rc != SQLITE_OK) return rc;
+  sqlite3_mutex_enter(db->mutex);
+  sqlite3BtreeEnter(pBt);
+  rc = sqlite3BtreeBeginTrans(pBt, 0, 0);
+  if (rc == SQLITE_OK)
   {
-    rc = file->pMethods->xFileSize(file, &size);
-    if (rc == SQLITE_OK)
+    Pager* pPager = sqlite3BtreePager(pBt);
+    Pgno pgno = (Pgno) (size / pageSize) + 1;
+    int nPage = 0;
+    DbPage* pPage = NULL;
+    sqlite3PagerPagecount(pPager, &nPage);
+    if (pgno > (Pgno) nPage)
     {
-      memset(buf, 0, pageSize);
-      rc = file->pMethods->xRead(file, buf, pageSize, size + (sqlite3_int64) nPagesBehind * pageSize);
+      rc = SQLITE_RANGE;
     }
+    else
+    {
+      rc = sqlite3PagerGet(pPager, pgno, &pPage, 0);
+      if (pPage != NULL) sqlite3PagerUnref(pPage);
+    }
+    sqlite3BtreeCommit(pBt);
   }
-  else
-  {
-    rc = SQLITE_ERROR;
-  }
-  free(buf);
+  sqlite3BtreeLeave(pBt);
+  sqlite3_mutex_leave(db->mutex);
   return rc;
 }
 
@@ -299,16 +314,15 @@ static void testEof(const char* cipher)
   CHECK(rc == SQLITE_OK, "%s: creating a database failed (rc=%d)", cipher, rc);
   sqlite3_close(db);
 
-  /* Idle database with all pages in the file: a page behind the end is damage */
+  /* Idle database in rollback mode: the database ends with the file, the pager never reads behind it */
   zpRemoveDb(fn);
   db = zpOpenDb(fn, cipher);
   zpExec(db, "PRAGMA page_size=1024");
   zpExec(db, fillSql);
   rc = zpExec(db, "SELECT count(*) FROM t");
   CHECK(rc == SQLITE_OK, "%s: query failed (rc=%d)", cipher, rc);
-  rc = readBehindEof(db, pageSize, 0);
-  CHECK(rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ,
-        "%s: page behind the end of the file read without error (rc=%d)", cipher, rc);
+  rc = readBehindEof(db, pageSize);
+  CHECK(rc == SQLITE_RANGE, "%s: a page behind the end of the file is part of the database (rc=%d)", cipher, rc);
   sqlite3_close(db);
 
   /* WAL mode: the main file is truncated, the WAL holds a newer database size */
@@ -335,8 +349,8 @@ static void testEof(const char* cipher)
       db2 = zpOpenDb(fn, cipher);
       rc = zpExec(db2, "SELECT count(*) FROM t");
       CHECK(rc == SQLITE_OK, "%s: query failed (rc=%d)", cipher, rc);
-      rc = readBehindEof(db2, pageSize, 0);
-      CHECK(rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ,
+      rc = readBehindEof(db2, pageSize);
+      CHECK(rc != SQLITE_OK && rc != SQLITE_RANGE,
             "%s: page behind the end of the truncated file read without error (rc=%d)", cipher, rc);
       sqlite3_close(db2);
     }

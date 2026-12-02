@@ -39,6 +39,76 @@ static Codec* mcPagerCodec(Pager* pPager)
   return (codec != NULL && sqlite3mcIsEncrypted(codec)) ? codec : NULL;
 }
 
+SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager)
+{
+  return mcPagerCodec(pPager) != NULL;
+}
+
+/*
+** The pager of database zDbName (NULL: "main") of a connection, or NULL.
+*/
+static Pager* mcDbPager(sqlite3* db, const char* zDbName)
+{
+  int iDb = (zDbName != NULL) ? sqlite3FindDbName(db, zDbName) : 0;
+  Btree* pBt = (iDb >= 0 && iDb < db->nDb) ? db->aDb[iDb].pBt : NULL;
+  return (pBt != NULL) ? sqlite3BtreePager(pBt) : NULL;
+}
+
+/*
+** The codec of database zDbName of a connection, or NULL.
+*/
+SQLITE_PRIVATE Codec* sqlite3mcGetCodec(sqlite3* db, const char* zDbName)
+{
+  Pager* pPager = mcDbPager(db, zDbName);
+  return (pPager != NULL) ? (Codec*) pPager->mcCodec : NULL;
+}
+
+SQLITE_PRIVATE Codec* sqlite3mcGetMainCodec(sqlite3* db)
+{
+  return sqlite3mcGetCodec(db, "main");
+}
+
+/*
+** Give database zDbName of a connection a new codec, or none (codec NULL). The
+** previous codec is freed. If the database does not exist, the codec is freed.
+** (3.31: sqlite3PagerSetCodec)
+**
+** The pages in the cache were decrypted with the previous codec and are
+** discarded. Memory-mapped reads would bypass the decryption: the page getter
+** is chosen again (see the edits in setGetterMethod).
+**
+** The caller holds the mutexes of the connection and of its b-trees. With
+** shared cache, the codec is shared by all connections that use the file; a
+** new key of another connection must not replace it (sqlite3mcAttachShared).
+*/
+SQLITE_PRIVATE void sqlite3mcSetCodec(sqlite3* db, const char* zDbName, Codec* codec)
+{
+  Pager* pPager = mcDbPager(db, zDbName);
+  Codec* prevCodec;
+  if (pPager == NULL)
+  {
+    sqlite3mcCodecFree(codec);
+    return;
+  }
+  prevCodec = (Codec*) pPager->mcCodec;
+  pPager->mcCodec = codec;
+  sqlite3PagerClearCache(pPager);
+  setGetterMethod(pPager);
+  if (prevCodec != NULL && prevCodec != codec)
+  {
+    sqlite3mcCodecFree(prevCodec);
+  }
+}
+
+/*
+** WAL frames: the encrypted page to write (NULL on failure).
+*/
+SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg)
+{
+  int rc = SQLITE_OK;
+  return sqlite3mcPagerEncrypt(pPg->pPager, pPg->pData, pPg->pgno, SQLITE3MC_ENCRYPT_DB, &rc);
+}
+
 /*
 ** Remember the plaintext change counter of page 1 with the bytes 24..39 of the
 ** encrypted page 1 (see sqlite3mcPagerChangeCounter).

@@ -7,8 +7,9 @@
 **   shim/shim/mc  two pass-through VFSs above it
 **   mc/mc         the Multiple Ciphers VFS twice
 **   split/mc      a VFS above it that splits the writes to the main database
-**                 into parts that do not match the page boundaries: the
-**                 writes must fail, and no plaintext may reach the files
+**                 into parts that do not match the page boundaries: the pages
+**                 are encrypted by the pager before they reach any VFS, so
+**                 the writes work, and no plaintext may reach the files
 **
 ** The pass-through VFS wraps every file and forwards every call, as VFS
 ** shims of other libraries do. For every stack and cipher the test creates
@@ -444,7 +445,10 @@ static void testWalRead(const char* zVfs, const Cipher* c)
 
 /*
 ** A VFS above the Multiple Ciphers VFS that splits the writes to the main
-** database gets an error, and no plaintext reaches the files.
+** database: the pages are encrypted by the pager, before they reach any VFS,
+** so the split writes work, and no plaintext reaches the files.
+** (Before the pages were encrypted in the pager, the VFS had to refuse such
+** writes: it could only encrypt complete pages.)
 */
 static void testSplitWrites(const char* zVfs, const Cipher* c)
 {
@@ -455,9 +459,11 @@ static void testSplitWrites(const char* zVfs, const Cipher* c)
   rc = sqlite3_open_v2(DB, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, zVfs);
   if (rc == SQLITE_OK) rc = exec(db, c->key1, err, sizeof(err));
   if (rc == SQLITE_OK) rc = exec(db, "CREATE TABLE splitwritetable(x); INSERT INTO splitwritetable VALUES('" MARKER "')", err, sizeof(err));
-  CHECK(rc != SQLITE_OK, "split/mc %s: split writes were accepted", c->name);
+  CHECK(rc == SQLITE_OK, "split/mc %s: split writes failed: %s", c->name, err);
   sqlite3_close(db);
   CHECK(!anyFileContains(DB, "splitwritetable") && !anyFileContains(DB, MARKER), "split/mc %s: plaintext in the database", c->name);
+  CHECK(countRows(DB, zVfs, c->key1, "splitwritetable") == 1, "split/mc %s: database written through the splitting VFS not readable", c->name);
+  CHECK(countRows(DB, NULL, c->key1, "splitwritetable") == 1, "split/mc %s: database written through the splitting VFS not readable without it", c->name);
   printf("  %-14s %-10s %s\n", "split/mc", c->name, (failures == before) ? "ok" : "FAILED");
 }
 

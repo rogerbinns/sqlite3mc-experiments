@@ -766,44 +766,9 @@ SQLITE_PRIVATE int sqlite3mcIsEncryptionSupported(sqlite3* db, const char* zDbNa
   return (pVfsMC != NULL);
 }
 
-/*
-** Find the codec of the database file
-** corresponding to the database schema name.
-*/
-SQLITE_PRIVATE Codec* sqlite3mcGetCodec(sqlite3* db, const char* zDbName)
-{
-  Codec* codec = NULL;
-  sqlite3mc_vfs* pVfsMC = mcFindVfs(db, zDbName);
-
-  if (pVfsMC)
-  {
-    const char* dbFileName = sqlite3_db_filename(db, zDbName);
-    sqlite3mc_file* pDbMain = mcFindDbMainFileName(pVfsMC, dbFileName);
-    if (pDbMain)
-    {
-      codec = pDbMain->codec;
-    }
-  }
-  return codec;
-}
-
-/*
-** Find the codec of the main database file.
-*/
-SQLITE_PRIVATE Codec* sqlite3mcGetMainCodec(sqlite3* db)
-{
-  return sqlite3mcGetCodec(db, "main");
-}
-
 static Codec* mcGetCodecFromBtree(Btree* pBt)
 {
-  Codec* codec = NULL;
-  Pager* pPager = sqlite3BtreePager(pBt);
-  if (pPager->fd && pPager->fd->pMethods)   /* corresponds to isOpen(fd) */
-  {
-    sqlite3OsFileControlHint(pPager->fd, SQLITE3MC_FCNTL_PCODEC, &codec);
-  }
-  return codec;
+  return (pBt != NULL) ? (Codec*) sqlite3BtreePager(pBt)->mcCodec : NULL;
 }
 
 SQLITE_PRIVATE int sqlite3mcIsAnyDbEncrypted(sqlite3* db)
@@ -925,84 +890,6 @@ SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3* pSrc, const char* zSrc, s
     }
   }
   return ok;
-}
-
-/*
-** Set the codec of the database file with the given database file name.
-**
-** The parameter db, the handle of the database connection, is currently
-** not used to determine the database file handle, for which the codec
-** should be set. The reason is that for shared cache mode the database
-** connection handle is not unique, and it is not even clear which
-** connection handle is actually valid, because the association between
-** connection handles and database file handles is not maintained properly.
-*/
-SQLITE_PRIVATE void sqlite3mcSetCodec(sqlite3* db, const char* zDbName, const char* zFileName, Codec* codec)
-{
-  sqlite3mc_file* pDbMain = NULL;
-  sqlite3mc_vfs* pVfsMC = mcFindVfs(db, zDbName);
-  if (pVfsMC)
-  {
-    pDbMain = mcFindDbMainFileName(pVfsMC, zFileName);
-  }
-  if (pDbMain)
-  {
-    Codec* prevCodec = pDbMain->codec;
-    Codec* msgCodec = (codec) ? codec : prevCodec;
-    pDbMain->codec = codec;
-    if (msgCodec)
-    {
-      /* Reset error state of pager */
-      mcReportCodecError(sqlite3mcGetBtShared(msgCodec), SQLITE_OK);
-    }
-    if (prevCodec)
-    {
-      /*
-      ** Free a codec that was already associated with this main database file handle
-      */
-      sqlite3mcCodecFree(prevCodec);
-    }
-  }
-  else
-  {
-    /*
-    ** No main database file handle found, free codec
-    */
-    sqlite3mcCodecFree(codec);
-  }
-}
-
-/*
-** This function is called by the wal module when writing page content
-** into the log file.
-**
-** This function returns a pointer to a buffer containing the encrypted
-** page content. If a malloc fails, this function may return NULL.
-*/
-SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg)
-{
-  sqlite3_file* pFile = sqlite3PagerFile(pPg->pPager);
-  void* aData = (char*) pPg->pData;
-  Codec* codec = NULL;
-  /*
-  ** Ask the file for its codec instead of checking its methods: another VFS
-  ** shim may sit above the Multiple Ciphers VFS and wrap the file.
-  */
-  if (pFile->pMethods != NULL)
-  {
-    sqlite3OsFileControlHint(pFile, SQLITE3MC_FCNTL_PCODEC, &codec);
-  }
-  if (codec != 0 && sqlite3mcIsEncrypted(codec))
-  {
-    int rc;
-    aData = sqlite3mcCodec(codec, pPg->pData, pPg->pgno, 6);
-    rc = sqlite3mcGetCodecLastError(codec);
-    if (rc != SQLITE_OK)
-    {
-      aData = 0;
-    }
-  }
-  return aData;
 }
 
 /*
@@ -2058,43 +1945,12 @@ static int mcReadWal(sqlite3_file* pFile, const void* buffer, int count, sqlite3
 static int mcIoRead(sqlite3_file* pFile, void* buffer, int count, sqlite3_int64 offset)
 {
   sqlite3mc_file* mcFile = (sqlite3mc_file*) pFile;
-  int rc;
   if (mcFile->tempCipher)
   {
     return mcTempRead(mcFile, buffer, count, offset);
   }
-
-  rc = REALFILE(pFile)->pMethods->xRead(REALFILE(pFile), buffer, count, offset);
-  if (rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ)
-  {
-    /* Return error code from real read, except SQLITE_IOERR_SHORT_READ */
-    return rc;
-  }
-  if (rc == SQLITE_IOERR_SHORT_READ && !(mcFile->openFlags & SQLITE_OPEN_MAIN_DB))
-  {
-    /* Return SQLITE_IOERR_SHORT_READ except for main db  */
-    return rc;
-  }
-
-  if (mcFile->openFlags & SQLITE_OPEN_MAIN_DB)
-  {
-    int rcRead = rc;
-    rc = mcReadMainDb(pFile, buffer, count, offset, rcRead == SQLITE_IOERR_SHORT_READ);
-    if (rc == SQLITE_OK) rc = rcRead;   /* Keep Short-Read state */
-  }
-  else if (mcFile->openFlags & SQLITE_OPEN_MAIN_JOURNAL)
-  {
-    rc = mcReadMainJournal(pFile, buffer, count, offset);
-  }
-  else if (mcFile->openFlags & SQLITE_OPEN_SUBJOURNAL)
-  {
-    rc = mcReadSubJournal(pFile, buffer, count, offset);
-  }
-  else if (mcFile->openFlags & SQLITE_OPEN_WAL)
-  {
-    rc = mcReadWal(pFile, buffer, count, offset);
-  }
-  return rc;
+  /* Pages of a database, its journal and its WAL are decrypted by the pager (sqlite3mc_pager.c) */
+  return REALFILE(pFile)->pMethods->xRead(REALFILE(pFile), buffer, count, offset);
 }
 
 /*
@@ -2304,40 +2160,13 @@ static int mcWriteWal(sqlite3_file* pFile, const void* buffer, int count, sqlite
 
 static int mcIoWrite(sqlite3_file* pFile, const void* buffer, int count, sqlite3_int64 offset)
 {
-  int rc = SQLITE_OK;
-  int doDefault = 1;
   sqlite3mc_file* mcFile = (sqlite3mc_file*) pFile;
-
   if (mcFile->tempCipher)
   {
-    rc = mcTempWrite(mcFile, buffer, count, offset);
+    return mcTempWrite(mcFile, buffer, count, offset);
   }
-  else if (mcFile->openFlags & SQLITE_OPEN_MAIN_DB)
-  {
-    rc = mcWriteMainDb(pFile, buffer, count, offset);
-  }
-  else if (mcFile->openFlags & SQLITE_OPEN_MAIN_JOURNAL)
-  {
-    rc = mcWriteMainJournal(pFile, buffer, count, offset);
-  }
-  else if (mcFile->openFlags & SQLITE_OPEN_SUBJOURNAL)
-  {
-    rc = mcWriteSubJournal(pFile, buffer, count, offset);
-}
-  /*
-  ** The page content is encrypted in memory in the WAL journal handler.
-  ** This provides for compatibility with legacy applications using the
-  ** previous SQLITE_HAS_CODEC encryption API.
-  */
-  else if (mcFile->openFlags & SQLITE_OPEN_WAL)
-  {
-    rc = mcWriteWal(pFile, buffer, count, offset);
-  }
-  else
-  {
-    rc = REALFILE(pFile)->pMethods->xWrite(REALFILE(pFile), buffer, count, offset);
-  }
-  return rc;
+  /* Pages of a database, its journal and its WAL are encrypted by the pager (sqlite3mc_pager.c) */
+  return REALFILE(pFile)->pMethods->xWrite(REALFILE(pFile), buffer, count, offset);
 }
 
 static int mcIoTruncate(sqlite3_file* pFile, sqlite3_int64 size)
@@ -2572,20 +2401,6 @@ sqlite3mcCheckVfs(const char* zVfs)
     }
   }
   return rc;
-}
-
-SQLITE_PRIVATE int
-sqlite3mcPagerHasCodec(Pager* pPager)
-{
-  int hasCodec = 0;
-  if (pPager->fd && pPager->fd->pMethods)   /* corresponds to isOpen(fd) */
-  {
-    Codec* codec = NULL;
-    sqlite3OsFileControlHint(pPager->fd, SQLITE3MC_FCNTL_PCODEC, &codec);
-    /* Check whether codec is enabled for associated database file */
-    hasCodec = (codec != 0 && sqlite3mcIsEncrypted(codec));
-  }
-  return hasCodec;
 }
 
 /*

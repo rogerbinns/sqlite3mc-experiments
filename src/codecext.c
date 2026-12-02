@@ -178,7 +178,7 @@ SQLITE_PRIVATE Codec*
 sqlite3mcGetMainCodec(sqlite3* db);
 
 SQLITE_PRIVATE void
-sqlite3mcSetCodec(sqlite3* db, const char* zDbName, const char* zFileName, Codec* codec);
+sqlite3mcSetCodec(sqlite3* db, const char* zDbName, Codec* codec);
 
 SQLITE_PRIVATE int
 sqlite3mcIsEncryptionSupported(sqlite3* db, const char* zDbName);
@@ -416,7 +416,7 @@ mcCodecAttachLocked(sqlite3* db, int nDb, const char* zPath, const void* zKey, i
           if (rc == SQLITE_OK)
           {
             sqlite3mcCodecSizeChange(codec, pageSize, reserved);
-            sqlite3mcSetCodec(db, zDbName, dbFileName, codec);
+            sqlite3mcSetCodec(db, zDbName, codec);
           }
         }
         if (rc != SQLITE_OK)
@@ -439,7 +439,7 @@ mcCodecAttachLocked(sqlite3* db, int nDb, const char* zPath, const void* zKey, i
       /* Remove codec for main database */
       if (nDb == 0 && nKey == 0)
       {
-        sqlite3mcSetCodec(db, zDbName, dbFileName, NULL);
+        sqlite3mcSetCodec(db, zDbName, NULL);
       }
     }
   }
@@ -482,7 +482,7 @@ mcCodecAttachLocked(sqlite3* db, int nDb, const char* zPath, const void* zKey, i
       if (rc == SQLITE_OK)
       {
         sqlite3mcCodecSizeChange(codec, pageSize, reserved);
-        sqlite3mcSetCodec(db, zDbName, dbFileName, codec);
+        sqlite3mcSetCodec(db, zDbName, codec);
       }
     }
     if (rc != SQLITE_OK)
@@ -886,7 +886,7 @@ sqlite3_rekey_v2(sqlite3* db, const char* zDbName, const void* zKey, int nKey)
           rcAdjust = mcAdjustBtree(pBt, nPagesizeWriteCipher, nReservedWriteCipher, sqlite3mcGetLegacyWriteCipher(codec));
           assert(rcAdjust == SQLITE_OK);
         }
-        sqlite3mcSetCodec(db, zDbName, dbFileName, codec);
+        sqlite3mcSetCodec(db, zDbName, codec);
         sqlite3mcCodecSizeChange(codec, nPagesize, nReservedWriteCipher);
         if (nReserved != nReservedWriteCipher)
         {
@@ -1087,7 +1087,7 @@ leave_rekey:
   if (!sqlite3mcIsEncrypted(codec))
   {
     /* Remove codec for unencrypted database */
-    sqlite3mcSetCodec(db, zDbName, dbFileName, NULL);
+    sqlite3mcSetCodec(db, zDbName, NULL);
   }
   if (rc != SQLITE_OK)
   {
