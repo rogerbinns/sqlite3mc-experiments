@@ -209,7 +209,8 @@ and registers them with CTest: `cryptotest` (known-answer tests of every
 primitive, which with `SQLITE3MC_CRYPTO=system` test the system's OpenSSL
 and libargon2 as they are linked), `aestest`, `rekeytest`, `vfsstacktest`,
 `tempfiletest` (four runs), `zeropagetest`, `oomtest`, `crashtest`,
-`threadtest`, and the five SQL scripts of `test/`, run by the shell. Each
+`threadtest`, `pagerhooktest` (page encryption at the pager, with the
+old-journal fixtures of `test/`; see `docs/pager-hooks.md`), and the five SQL scripts of `test/`, run by the shell. Each
 test runs in its own empty directory of the build tree
 (`cmake/Sqlite3mcRunTest.cmake`), so the source tree is not written to and
 the tests can be repeated.

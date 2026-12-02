@@ -507,6 +507,7 @@ if(SQLITE3MC_BUILD_TESTS)
   enable_testing()
   set(_mc_test_programs
     cryptotest aestest rekeytest vfsstacktest tempfiletest zeropagetest oomtest crashtest threadtest
+    pagerhooktest
   )
   foreach(_t IN LISTS _mc_test_programs)
     add_executable(${_t} test/${_t}.c)
@@ -554,6 +555,10 @@ if(SQLITE3MC_BUILD_TESTS)
   _mc_add_test(tempfiletest-faults tempfiletest "20000|1|faults")
   _mc_add_test(tempfiletest-db4096 tempfiletest "20000|1|db4096")
   _mc_add_test(tempfiletest-chunk  tempfiletest "20000|1|chunk|faults")
+  # pagerhooktest: its argument is the directory of the fixtures
+  # test/oldjournal-*.db3 and their -journal files, which it copies before use
+  # (TESTDATA would copy only *.db and *.db3, not the journals)
+  _mc_add_test(pagerhooktest pagerhooktest "${CMAKE_CURRENT_SOURCE_DIR}/test")
   set_tests_properties(threadtest PROPERTIES LABELS flaky)
 
   # The SQL scripts of the CI, run by the shell (test3, test4 and
