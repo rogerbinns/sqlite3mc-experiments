@@ -104,7 +104,16 @@ macro(_mc_find_pkg _lib _module)
   endif()
   if(_MC_PC_${_lib}_FOUND)
     list(APPEND SQLITE3MC_CRYPTO_INCLUDE_DIRS ${_MC_PC_${_lib}_INCLUDE_DIRS})
-    list(APPEND SQLITE3MC_CRYPTO_LIBRARIES ${_MC_PC_${_lib}_LINK_LIBRARIES})
+    # The library names (-lfoo) and non-default directories, not the
+    # resolved paths of _LINK_LIBRARIES: libargon2.pc lists "-lrt -ldl",
+    # which CMake resolved to glibc's static librt.a and libdl.a stubs (the
+    # development packages have no shared ones); the linker picks the files.
+    foreach(_mc_dir IN LISTS _MC_PC_${_lib}_LIBRARY_DIRS)
+      if(NOT _mc_dir IN_LIST CMAKE_C_IMPLICIT_LINK_DIRECTORIES)
+        list(APPEND SQLITE3MC_CRYPTO_LIBRARIES "-L${_mc_dir}")
+      endif()
+    endforeach()
+    list(APPEND SQLITE3MC_CRYPTO_LIBRARIES ${_MC_PC_${_lib}_LIBRARIES})
     string(REGEX REPLACE "[<>=].*" "" _mc_modname "${_module}")
     string(STRIP "${_mc_modname}" _mc_modname)
     list(APPEND SQLITE3MC_PC_REQUIRES_PRIVATE ${_mc_modname})
