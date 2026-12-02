@@ -454,7 +454,7 @@ def test_static_detection():
         f.write('#include "sqlite3.h"\n#include <stdio.h>\nint main(){printf("%s\\n", sqlite3_libversion());return 0;}\n')
     exe = os.path.join(WORK, "static-app")
     amalg = os.path.join(HERE, "..", "..", "src")
-    r = subprocess.run(["gcc", "-O0", "-w", "-I", amalg, src, os.path.join(amalg, "sqlite3.c"), "-o", exe, "-lpthread", "-lm"],
+    r = subprocess.run(["cc", "-O0", "-w", "-I", amalg, src, os.path.join(amalg, "sqlite3.c"), "-o", exe, "-lpthread", "-lm"],
                        capture_output=True, text=True)
     if r.returncode != 0:
         check(False, "build static test program", r.stderr[-300:])
