@@ -1,0 +1,67 @@
+Source: sqlite3mc
+Section: libs
+Maintainer: Ulrich Telle <github@telle-online.de>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.24),
+               libargon2-dev,
+               libreadline-dev,
+               libssl-dev (>= 3.0),
+               pkgconf,
+Standards-Version: 4.7.4
+Homepage: https://utelle.github.io/SQLite3MultipleCiphers/
+Vcs-Browser: https://github.com/utelle/SQLite3MultipleCiphers/tree/main/packaging/distro/debian
+Vcs-Git: https://github.com/utelle/SQLite3MultipleCiphers.git
+
+Package: libsqlite3mc0
+Architecture: any
+Multi-Arch: same
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Description: SQLite 3 library with encryption, supporting multiple ciphers
+ SQLite3 Multiple Ciphers is SQLite with an extension that encrypts
+ database files. It reads and writes the formats of several other
+ encryption extensions and libraries: ChaCha20-Poly1305 (sqleet),
+ AES-128-CBC and AES-256-CBC (wxSQLite3), SQLCipher versions 1 to 4,
+ RC4 (System.Data.SQLite), Ascon-128, AEGIS and AES-256-GCM.
+ .
+ The library has the complete C API of SQLite 3 plus the functions to
+ key, rekey and configure the ciphers. It is installed under its own name
+ and does not replace the SQLite library of the system. The cryptographic
+ primitives come from OpenSSL and libargon2.
+ .
+ This package contains the shared library.
+
+Package: libsqlite3mc-dev
+Section: libdevel
+Architecture: any
+Multi-Arch: same
+Depends: libsqlite3mc0 (= ${binary:Version}),
+         ${misc:Depends},
+Description: SQLite 3 library with encryption - development files
+ SQLite3 Multiple Ciphers is SQLite with an extension that encrypts
+ database files. It reads and writes the formats of several other
+ encryption extensions and libraries: ChaCha20-Poly1305 (sqleet),
+ AES-128-CBC and AES-256-CBC (wxSQLite3), SQLCipher versions 1 to 4,
+ RC4 (System.Data.SQLite), Ascon-128, AEGIS and AES-256-GCM.
+ .
+ This package contains the header files (in /usr/include/sqlite3mc, so
+ that they do not clash with those of libsqlite3-dev), the pkg-config file
+ sqlite3mc.pc and the CMake package configuration.
+
+Package: sqlite3mc
+Section: database
+Architecture: any
+Multi-Arch: foreign
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Suggests: sqlite3-doc,
+Description: command line shell for SQLite with encryption, supporting multiple ciphers
+ SQLite3 Multiple Ciphers is SQLite with an extension that encrypts
+ database files. It reads and writes the formats of several other
+ encryption extensions and libraries: ChaCha20-Poly1305 (sqleet),
+ AES-128-CBC and AES-256-CBC (wxSQLite3), SQLCipher versions 1 to 4,
+ RC4 (System.Data.SQLite), Ascon-128, AEGIS and AES-256-GCM.
+ .
+ This package contains the command line shell, installed as sqlite3mc. It
+ is the sqlite3 shell that reads and writes encrypted databases as well as
+ unencrypted ones.

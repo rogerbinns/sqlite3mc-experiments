@@ -1,0 +1,6 @@
+Version: 5
+
+# Release tags are vX.Y.Z; the tarball is GitHub's archive of the tag.
+Template: GitHub
+Owner: utelle
+Project: SQLite3MultipleCiphers

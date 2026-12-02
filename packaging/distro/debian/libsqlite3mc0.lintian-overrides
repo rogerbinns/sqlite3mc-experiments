@@ -1,0 +1,6 @@
+# This debian/ directory is provided by upstream; the Debian maintainer who
+# uploads the package adds "Closes: #<ITP bug>" to the first changelog entry.
+libsqlite3mc0: initial-upload-closes-no-bugs
+
+# False positive: "ment" is part of binary data (a constant table), not a word.
+libsqlite3mc0: spelling-error-in-binary ment meant *

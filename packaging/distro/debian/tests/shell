@@ -1,0 +1,16 @@
+#!/bin/sh
+# The sqlite3mc shell reads and writes encrypted databases, and is installed
+# next to the sqlite3 shell of the system, which cannot read them.
+set -eu
+cd "$AUTOPKGTEST_TMP"
+sqlite3mc enc.db "PRAGMA key='autopkgtest'" "CREATE TABLE t(x)" "INSERT INTO t VALUES (42)" >/dev/null
+test "$(sqlite3mc enc.db "PRAGMA key='autopkgtest'" "SELECT x FROM t" | tail -n 1)" = 42
+if sqlite3mc enc.db "SELECT x FROM t" >/dev/null 2>&1; then
+  echo "the database could be read without the key"; exit 1
+fi
+if sqlite3 enc.db "SELECT x FROM t" >/dev/null 2>&1; then
+  echo "sqlite3 could read the encrypted database"; exit 1
+fi
+sqlite3 plain.db "CREATE TABLE p(y); INSERT INTO p VALUES (7)"
+test "$(sqlite3mc plain.db "SELECT y FROM p")" = 7
+echo "OK"
