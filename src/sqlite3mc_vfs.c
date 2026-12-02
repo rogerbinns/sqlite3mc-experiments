@@ -43,12 +43,7 @@ struct sqlite3mc_file
   int afterPage;               /* Last operation processed a page; a following */
                                /* 4-byte operation is the record checksum */
   mcTempCipher* tempCipher;    /* Cipher of a temporary file opened without a name */
-  unsigned int nPagesTxnStart; /* Size of the database in pages at the start of the current */
-                               /* write transaction (MC_PAGES_UNKNOWN if not known) */
 };
-
-/* Value of nPagesTxnStart if the database size at the start of the transaction is not known */
-#define MC_PAGES_UNKNOWN 0xFFFFFFFFu
 
 /*
 ** SQLite3 Multiple Ciphers VFS structure
@@ -906,7 +901,6 @@ static int mcVfsOpen(sqlite3_vfs* pVfs, const char* zName, sqlite3_file* pFile, 
   mcFile->openFlags = flags;
   mcFile->zFileName = zName;
   mcFile->codec = 0;
-  mcFile->nPagesTxnStart = MC_PAGES_UNKNOWN;
   mcFile->pMainDb = 0;
   mcFile->pMainNext = 0;
   mcFile->pageNo = 0;
@@ -1122,225 +1116,6 @@ static int mcIoClose(sqlite3_file* pFile)
 
   assert(p->pMainNext == 0 && p->pVfsMC->pMain != p);
   rc = REALFILE(pFile)->pMethods->xClose(REALFILE(pFile));
-  return rc;
-}
-
-/*
-** Returns the database size in pages as stored in the header of page 1
-** in the database file, or 0 if it is not available or not valid.
-**
-** The value is only valid if the "version-valid-for" number (offset 92)
-** equals the file change counter (offset 24), the same rule SQLite applies.
-** Page 1 in the file is not necessarily unchanged during a write transaction:
-** it can be written back with the size of the database at a later point of the
-** transaction (for example when a savepoint is rolled back). Therefore this
-** size is only used as long as the size at the start of the transaction is
-** not known (see mcIoLock).
-*/
-static unsigned int mcDbPagesFromFileHeader(sqlite3mc_file* mcFile)
-{
-  Codec* codec = mcFile->codec;
-  const int pageSize = sqlite3mcGetPageSize(codec);
-  unsigned int nPages = 0;
-  unsigned char* buf = (unsigned char*) sqlite3_malloc(pageSize);
-  if (buf != NULL)
-  {
-    if (REALFILE(mcFile)->pMethods->xRead(REALFILE(mcFile), buf, pageSize, 0) == SQLITE_OK &&
-        sqlite3mcHasReadCipher(codec) &&
-        sqlite3mcDecrypt(codec, 1, buf, pageSize) == SQLITE_OK &&
-        memcmp(buf + 24, buf + 92, 4) == 0)
-    {
-      nPages = ((unsigned int) buf[28] << 24) |
-               ((unsigned int) buf[29] << 16) |
-               ((unsigned int) buf[30] << 8)  |
-               (unsigned int) buf[31];
-    }
-    sqlite3_free(buf);
-  }
-  return nPages;
-}
-
-/*
-** Returns 1 if the page pageNo, which was read from the main database
-** file as all-zero raw page, may be a page that was never written.
-**
-** SQLite reads pages behind the end of the database in a write transaction,
-** for example to set a flag after it moved a page in auto-vacuum mode. The
-** content of such a page is not meaningful. If the file is longer than
-** the database (SQLITE_FCNTL_CHUNK_SIZE, size hint, leftovers), the page is
-** in the file and is read as zeros without a short read. The size of the
-** pager (dbOrigSize) cannot be used here, because it is derived from the
-** file length and not from the database header.
-**
-** Every page up to the database size at the start of the write transaction was
-** written with MAC at some time. For such a page an all-zero raw page is damage
-** and has to fail. A valid page is never all-zero in the raw form, because nonce
-** and MAC are not zero. Pages behind that size may be gaps, which SQLite reads
-** as zeros: page 1 and the pages above the size at the start of the transaction
-** are written in any order, the file can have gaps while the transaction runs.
-*/
-static int mcZeroPageIsUnwritten(sqlite3mc_file* mcFile, unsigned int pageNo)
-{
-  BtShared* pBt = sqlite3mcGetBtShared(mcFile->codec);
-  Pager* pPager = (pBt != NULL) ? pBt->pPager : NULL;
-  if (pPager == NULL || pPager->eState < PAGER_WRITER_LOCKED)
-  {
-    return 0;
-  }
-  return pageNo > ((mcFile->nPagesTxnStart != MC_PAGES_UNKNOWN) ? mcFile->nPagesTxnStart : mcDbPagesFromFileHeader(mcFile));
-}
-
-static int mcIsZeroPage(const unsigned char* data, int size)
-{
-  return (size > 0 && data[0] == 0 && memcmp(data, data + 1, size - 1) == 0);
-}
-
-/*
-** Read operation on main database file
-*/
-static int mcReadMainDb(sqlite3_file* pFile, void* buffer, int count, sqlite3_int64 offset, int shortRead)
-{
-  int rc = SQLITE_OK;
-  sqlite3mc_file* mcFile = (sqlite3mc_file*) pFile;
-
-  /*
-  ** Special case: read 16 bytes salt from beginning of database file without decrypting
-  */
-  if (offset == 0 && count == 16)
-  {
-    return rc;
-  }
-
-  if (mcFile->codec != 0 && sqlite3mcIsEncrypted(mcFile->codec))
-  {
-    const int pageSize = sqlite3mcGetPageSize(mcFile->codec);
-    const int deltaOffset = offset % pageSize;
-    const int deltaCount = count % pageSize;
-    if (deltaOffset || deltaCount)
-    {
-      /*
-      ** Read partial page(s): process the requested range page by page
-      */
-      unsigned char* pageBuffer = sqlite3mcGetPageBuffer(mcFile->codec);
-      unsigned char* dest = (unsigned char*)buffer;
-      sqlite3_int64 pageOffset = offset - deltaOffset;
-      int skip = deltaOffset;   /* bytes to skip in the first page only */
-      int remaining = count;
-
-      rc = SQLITE_OK;
-      while (remaining > 0)
-      {
-        int chunk = pageSize - skip;
-        unsigned int pageNo;
-        void* bufferDecrypted;
-
-        if (chunk > remaining)
-          chunk = remaining;
-
-        /*
-        ** Read complete page from file
-        */
-        rc = REALFILE(pFile)->pMethods->xRead(REALFILE(pFile), pageBuffer, pageSize, pageOffset);
-        if (rc != SQLITE_OK)
-        {
-          /* SQLite expects the unread remainder of the buffer to be zero-filled */
-          if (rc == SQLITE_IOERR_SHORT_READ)
-          {
-            memset(dest, 0, remaining);
-          }
-          return rc;
-        }
-
-        /*
-        ** Determine page number and decrypt page buffer
-        */
-        pageNo = (unsigned int)(pageOffset / pageSize) + 1;
-        bufferDecrypted = sqlite3mcCodec(mcFile->codec, pageBuffer, pageNo, 3);
-        rc = sqlite3mcGetCodecLastError(mcFile->codec);
-        if (rc != SQLITE_OK)
-          break;
-
-        /*
-        ** Copy the requested part of this page, never beyond the page end
-        */
-        memcpy(dest, pageBuffer + skip, chunk);
-        dest += chunk;
-        remaining -= chunk;
-        pageOffset += pageSize;
-        skip = 0;
-      }
-    }
-    else
-    {
-      /*
-      ** Read full page(s)
-      **
-      ** In fact, SQLite reads only one database page at a time.
-      ** This would allow to remove the page loop below.
-      */
-      unsigned char* data = (unsigned char*) buffer;
-      unsigned int pageNo = offset / pageSize + 1;
-      unsigned int nPages = count / pageSize;
-      unsigned int iPage;
-      sqlite3_int64 fileSize = 0;
-      if (shortRead)
-      {
-        /*
-        ** The read stopped at the end of the file, and the rest of the buffer
-        ** is zero-filled. SQLite reads pages behind the end of the file, for
-        ** example when it moves pages in auto-vacuum mode, and expects zeros
-        ** there. Such pages are not decrypted. A page that is only partly in
-        ** the file is still decrypted, so that a truncated file is reported
-        ** as corrupt.
-        */
-        rc = REALFILE(pFile)->pMethods->xFileSize(REALFILE(pFile), &fileSize);
-        if (rc != SQLITE_OK)
-        {
-          return rc;
-        }
-      }
-      for (iPage = 0; iPage < nPages; ++iPage)
-      {
-        void* bufferDecrypted;
-        if (shortRead && offset >= fileSize)
-        {
-          /*
-          ** Behind the end of the file only pages that were never written
-          ** may be read as zeros: all pages of an empty (new) database file
-          ** and the pages behind the database size in a write transaction.
-          ** Everywhere else a missing page means the file was truncated
-          ** (for example in WAL mode, where the pages are not in the WAL).
-          ** The zero-filled page then goes to the codec, which fails.
-          */
-          if (fileSize == 0 || mcZeroPageIsUnwritten(mcFile, pageNo))
-          {
-            break;
-          }
-        }
-        if (mcIsZeroPage(data, pageSize) && mcZeroPageIsUnwritten(mcFile, pageNo))
-        {
-          /*
-          ** Page behind the end of the database, never written: keep it
-          ** zero-filled and do not decrypt it. Any page with a non-zero
-          ** byte is still decrypted and verified.
-          */
-          data += pageSize;
-          offset += pageSize;
-          ++pageNo;
-          continue;
-        }
-        bufferDecrypted = sqlite3mcCodec(mcFile->codec, data, pageNo, 3);
-        rc = sqlite3mcGetCodecLastError(mcFile->codec);
-        if (rc != SQLITE_OK)
-        {
-          break;
-        }
-        data += pageSize;
-        offset += pageSize;
-        ++pageNo;
-      }
-    }
-  }
   return rc;
 }
 
@@ -1954,76 +1729,6 @@ static int mcIoRead(sqlite3_file* pFile, void* buffer, int count, sqlite3_int64 
 }
 
 /*
-** Write operation on main database file
-*/
-static int mcWriteMainDb(sqlite3_file* pFile, const void* buffer, int count, sqlite3_int64 offset)
-{
-  int rc = SQLITE_OK;
-  sqlite3mc_file* mcFile = (sqlite3mc_file*) pFile;
-
-  if (mcFile->codec != 0 && sqlite3mcIsEncrypted(mcFile->codec))
-  {
-    const int pageSize = sqlite3mcGetPageSize(mcFile->codec);
-    const int deltaOffset = offset % pageSize;
-    const int deltaCount = count % pageSize;
-
-    if (deltaOffset || deltaCount)
-    {
-      /*
-      ** Write partial page(s)
-      **
-      ** SQLite itself never writes partial database pages. A VFS above this one
-      ** can split writes, for example to align them to sectors or to log them.
-      ** Passing such a part on would put plaintext into the encrypted file. It
-      ** cannot be encrypted alone, either: the part is not a page, and an
-      ** incomplete page cannot be put together from the parts reliably (the
-      ** intermediate pages are not valid pages, and while the key or the cipher
-      ** is changed, the old and the new page need different keys). Therefore
-      ** the write fails and the file stays unchanged.
-      */
-      rc = SQLITE_IOERR_WRITE;
-    }
-    else
-    {
-      /*
-      ** Write full page(s)
-      **
-      ** In fact, SQLite writes only one database page at a time.
-      ** This would allow to remove the page loop below.
-      */
-      char* data = (char*) buffer;
-      unsigned int pageNo = offset / pageSize + 1;
-      unsigned int nPages = count / pageSize;
-      unsigned int iPage;
-      for (iPage = 0; iPage < nPages; ++iPage)
-      {
-        void* bufferEncrypted = sqlite3mcCodec(mcFile->codec, data, pageNo, 6);
-        rc = sqlite3mcGetCodecLastError(mcFile->codec);
-        if (rc == SQLITE_OK)
-        {
-          rc = REALFILE(pFile)->pMethods->xWrite(REALFILE(pFile), bufferEncrypted, pageSize, offset);
-        }
-        if (rc != SQLITE_OK)
-        {
-          break;
-        }
-        data += pageSize;
-        offset += pageSize;
-        ++pageNo;
-      }
-    }
-  }
-  else
-  {
-    /*
-    ** Write buffer without encryption
-    */
-    rc = REALFILE(pFile)->pMethods->xWrite(REALFILE(pFile), buffer, count, offset);
-  }
-  return rc;
-}
-
-/*
 ** Write operation on main journal file
 */
 static int mcWriteMainJournal(sqlite3_file* pFile, const void* buffer, int count, sqlite3_int64 offset)
@@ -2196,29 +1901,11 @@ static int mcIoFileSize(sqlite3_file* pFile, sqlite3_int64* pSize)
 
 static int mcIoLock(sqlite3_file* pFile, int lock)
 {
-  sqlite3mc_file* mcFile = (sqlite3mc_file*) pFile;
-  int rc = REALFILE(pFile)->pMethods->xLock(REALFILE(pFile), lock);
-  if (rc == SQLITE_OK && lock >= SQLITE_LOCK_RESERVED &&
-      mcFile->nPagesTxnStart == MC_PAGES_UNKNOWN &&
-      (mcFile->openFlags & SQLITE_OPEN_MAIN_DB) && mcFile->codec != 0)
-  {
-    /*
-    ** A write transaction starts: remember the size of the database. Up to the first write
-    ** to the database file nothing has changed, so the header of page 1 in the file is still
-    ** the one from the start of the transaction.
-    */
-    mcFile->nPagesTxnStart = mcDbPagesFromFileHeader(mcFile);
-  }
-  return rc;
+  return REALFILE(pFile)->pMethods->xLock(REALFILE(pFile), lock);
 }
 
 static int mcIoUnlock(sqlite3_file* pFile, int lock)
 {
-  sqlite3mc_file* mcFile = (sqlite3mc_file*) pFile;
-  if (lock < SQLITE_LOCK_RESERVED)
-  {
-    mcFile->nPagesTxnStart = MC_PAGES_UNKNOWN;
-  }
   return REALFILE(pFile)->pMethods->xUnlock(REALFILE(pFile), lock);
 }
 
