@@ -18,8 +18,10 @@ AM_MAINTAINER_MODE([enable])
 AM_SILENT_RULES([yes])
 
 LT_INIT()
-AC_PROG_CXX
-AC_LANG(C++)
+dnl All sources are C. (Before, configure required a C++ compiler and ran its
+dnl checks in C++ mode, so it failed on systems without one.)
+AC_PROG_CC
+AC_LANG(C)
 
 AC_ARG_ENABLE(sqlite-debug,
     [  --enable-sqlite-debug  Enable SQLite Debug assertions

@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.24.0.0)
 set(SQLITE3MC_VERSION "2.8.0")
-project(sqlite3mc VERSION ${SQLITE3MC_VERSION})
+# All sources are C: without LANGUAGES, CMake also enables C++ and fails on
+# systems without a C++ compiler (e.g. minimal distribution build roots)
+project(sqlite3mc VERSION ${SQLITE3MC_VERSION} LANGUAGES C)
 
 # Helper macro
 macro(_Enable_MT _target)
@@ -284,10 +286,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux"
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Android")
   if (ANDROID_ABI STREQUAL "arm64-v8a")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8-a+crypto")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8-a+crypto")
   elseif (ANDROID_ABI STREQUAL "x86_64")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mvaes")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mvaes")
   endif()
 elseif (UNIX)
   # The BSDs, Solaris and other Unix systems: as Linux (libdl only where it exists)
