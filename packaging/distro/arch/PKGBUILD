@@ -17,7 +17,7 @@ depends=('glibc' 'openssl' 'argon2' 'readline')
 makedepends=('cmake')
 provides=('libsqlite3mc.so')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/utelle/SQLite3MultipleCiphers/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('f257a50a83b54b6d4ab4b4e5dc971ba2ac6c2029c8882f2413f3efb023ba6d0c')
 
 build() {
   # SQLITE3MC_CRYPTO=system: OpenSSL and libargon2 for the cryptographic

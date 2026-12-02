@@ -51,5 +51,5 @@ package() {
 }
 
 sha512sums="
-0  sqlite3mc-2.8.0.tar.gz
+da6b465b60a283e7b5815da7a635fc3ff980ba755d0937ff131309e3077fa74c9f5941fab6e79f26889cc6f28e8b8595d91fd669568e353e08b3391f0a1954df  sqlite3mc-2.8.0.tar.gz
 "

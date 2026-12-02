@@ -16,7 +16,7 @@ license="MIT, CC0-1.0"
 homepage="https://utelle.github.io/SQLite3MultipleCiphers/"
 changelog="https://raw.githubusercontent.com/utelle/SQLite3MultipleCiphers/main/CHANGELOG.md"
 distfiles="https://github.com/utelle/SQLite3MultipleCiphers/archive/refs/tags/v${version}.tar.gz"
-checksum=07551bca9a108605dfef61db2ccec5eed5ba8fbb78ffed550386f0a25f234fee
+checksum=f257a50a83b54b6d4ab4b4e5dc971ba2ac6c2029c8882f2413f3efb023ba6d0c
 
 if [ "$XBPS_CHECK_PKGS" ]; then
 	configure_args+=" -DSQLITE3MC_BUILD_TESTS=ON"

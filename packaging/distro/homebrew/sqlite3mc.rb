@@ -4,7 +4,7 @@ class Sqlite3mc < Formula
   desc "SQLite3 encryption extension with support for multiple ciphers"
   homepage "https://utelle.github.io/SQLite3MultipleCiphers/"
   url "https://github.com/utelle/SQLite3MultipleCiphers/archive/refs/tags/v2.8.0.tar.gz"
-  sha256 "07551bca9a108605dfef61db2ccec5eed5ba8fbb78ffed550386f0a25f234fee"
+  sha256 "f257a50a83b54b6d4ab4b4e5dc971ba2ac6c2029c8882f2413f3efb023ba6d0c"
   license all_of: ["MIT", "CC0-1.0", :public_domain]
   head "https://github.com/utelle/SQLite3MultipleCiphers.git", branch: "main"
 
