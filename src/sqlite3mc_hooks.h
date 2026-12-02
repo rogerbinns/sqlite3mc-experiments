@@ -76,19 +76,22 @@ SQLITE_PRIVATE u32 sqlite3mcPagerChangeCounter(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerOldJournalChecksum(Pager* pPager, Pgno pgno, const void* aData, u32 cksum);
 SQLITE_PRIVATE int sqlite3mcPagerPlaybackDecrypt(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl);
 SQLITE_PRIVATE int sqlite3mcPagerPlaybackWrite(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl, i64 ofst);
-SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 
 /*
-** Temporary files: a temporary file is encrypted if any database of the
-** connection is encrypted (or PRAGMA encrypt_temp_db is set).
+** Temporary files have no codec: the VFS encrypts them with a key of their own
+** if any database of the connection is encrypted (or encrypt_temp_db is set).
 */
 SQLITE_PRIVATE int sqlite3mcOpenTempFile(Pager* pPager, sqlite3_file* pFile);
 SQLITE_PRIVATE int sqlite3mcOpenTempJournal(sqlite3* pDb, sqlite3_file* pFile);
 
 /*
-** Guards: a backup between databases with different page layouts is refused,
-** and VACUUM does not change the page size of an encrypted database.
+** Guards: memory-mapped I/O and direct overflow reads, which would bypass the
+** decryption, are not used for an encrypted database (setGetterMethod,
+** sqlite3PagerDirectReadOk); a backup between databases with different page
+** layouts is refused; VACUUM does not change the page size of an encrypted
+** database.
 */
+SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3*, const char*, sqlite3*, const char*);
 SQLITE_PRIVATE void sqlite3mcCodecGetKey(sqlite3* db, int nDb, void** zKey, int* nKey);
 
