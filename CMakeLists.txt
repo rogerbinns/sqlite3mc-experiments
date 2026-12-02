@@ -436,6 +436,14 @@ if(SQLITE3MC_STATIC_RUNTIME_LINK)
 endif()
 message("Will build ${SQLITE3MC_TARGET} as ${SQLITE3MC_LINK}")
 
+# The shell and the test programs are position-independent executables
+# where the toolchain supports it (CMP0083 is NEW with the minimum CMake
+# version, so POSITION_INDEPENDENT_CODE adds -fPIE and -pie). Distributions
+# require PIE for address space layout randomisation, and not every compiler
+# makes it by default (openSUSE's GCC does not).
+include(CheckPIESupported)
+check_pie_supported(OUTPUT_VARIABLE _mc_pie_output LANGUAGES C)  # no warning where unsupported (MSVC)
+
 include(GNUInstallDirs)
 INSTALL(TARGETS ${SQLITE3MC_TARGET}
   EXPORT sqlite3mcTargets
@@ -501,6 +509,7 @@ if(SQLITE3MC_BUILD_TESTS)
   )
   foreach(_t IN LISTS _mc_test_programs)
     add_executable(${_t} test/${_t}.c)
+    set_target_properties(${_t} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_include_directories(${_t} PRIVATE ${SQLITE3MC_INCLUDEDIRS})
     target_compile_definitions(${_t} PRIVATE
       ${_DEFAULT_DEFINITIONS}
@@ -566,7 +575,10 @@ if(SQLITE3MC_BUILD_SHELL)
   add_executable(${SQLITE3MC_SHELL_TARGET}
     ${SQLITE3MC_SHELL_SRCS}
   )
-  set_target_properties(${SQLITE3MC_SHELL_TARGET} PROPERTIES OUTPUT_NAME ${SQLITE3MC_SHELL_NAME})
+  set_target_properties(${SQLITE3MC_SHELL_TARGET} PROPERTIES
+    OUTPUT_NAME ${SQLITE3MC_SHELL_NAME}
+    POSITION_INDEPENDENT_CODE ON
+  )
   target_include_directories(${SQLITE3MC_SHELL_TARGET} PRIVATE
     ${SQLITE3MC_INCLUDEDIRS}
     ${SQLITE3MC_SHELL_LINE_EDITING_INCLUDEDIRS}
