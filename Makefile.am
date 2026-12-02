@@ -95,6 +95,7 @@ noinst_HEADERS = \
     src/cipher_wxaes256.c \
     src/codec_algos.c \
     src/codecext.c \
+    src/codechooks.c \
     src/csv.c \
     src/extensionfunctions.c \
     src/fastpbkdf2.c \
