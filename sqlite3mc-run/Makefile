@@ -95,7 +95,7 @@ $(BUILDDIR)/sqlite3mc-run.desktop: desktop/sqlite3mc-run.desktop.in | $(BUILDDIR
 # ------------------------------------------------------------------ Windows (mingw-w64)
 WINDIR := $(BUILDDIR)/win
 
-windows: $(WINDIR)/sqlite3.dll $(WINDIR)/sqlite3mc-run.exe
+windows: $(WINDIR)/sqlite3.dll $(WINDIR)/sqlite3mc-run.exe $(WINDIR)/sqlite3mc-runw.exe
 
 $(WINDIR):
 	mkdir -p $@
@@ -112,8 +112,15 @@ $(WINDIR)/mcrun_win.o: mcrun_win.c mcrun.h | $(WINDIR)
 $(WINDIR)/sqlite3.dll: $(WINDIR)/sqlite3mc.o $(WINDIR)/mcrun.o $(WINDIR)/mcrun_win.o
 	$(MINGW_CC) $(CFLAGS) -shared -o $@ $^ -static-libgcc -lbcrypt -lcomctl32 -luser32 -lgdi32 -ladvapi32
 
+WIN_LAUNCHER_LIBS := -static-libgcc -lole32 -luuid -lshell32 -lcomdlg32 -ladvapi32
+
+# Console launcher, for the command line
 $(WINDIR)/sqlite3mc-run.exe: sqlite3mc-run-win.c | $(WINDIR)
-	$(MINGW_CC) $(CFLAGS) -Wall -municode -o $@ $< -static-libgcc
+	$(MINGW_CC) $(CFLAGS) -Wall -municode -o $@ $< $(WIN_LAUNCHER_LIBS)
+
+# GUI launcher (no console): double-click, shortcuts, drag and drop, the right-click menu
+$(WINDIR)/sqlite3mc-runw.exe: sqlite3mc-run-win.c | $(WINDIR)
+	$(MINGW_CC) $(CFLAGS) -Wall -DMCRUN_GUI -mwindows -municode -o $@ $< $(WIN_LAUNCHER_LIBS)
 
 # ------------------------------------------------------------------ checks
 SYSTEM_LIB ?= $(firstword $(wildcard /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 /usr/lib64/libsqlite3.so.0 /usr/lib/libsqlite3.so.0 /usr/local/lib/libsqlite3.so.0))
