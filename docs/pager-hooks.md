@@ -232,6 +232,20 @@ Notes on the choices:
 | 191701 | `sqlite3ParseUri` | create `multipleciphers-<vfs>` on demand |
 | 192095 | `openDatabase` | keys and cipher parameters from the URI |
 
+### Plaintext write hook (auto-encrypt-wrapper branch, merged on `combined`)
+
+| # | Line | Function | Edit | Purpose |
+|---|---|---|---|---|
+| W1 | 94234 | `sqlite3_step` | `if( (rc = sqlite3mcBeforeStep(pStmt))!=SQLITE_OK ){ ... return rc; }` after the connection mutex is taken (6 lines of code, 2 of comment) | the plaintext write hook (`src/codechooks.c`, `docs/auto-encrypt-wrapper.md` section 3.2): before a statement that writes to an unencrypted database file starts, a hook may encrypt that database; its error ends the step |
+
+On the auto-encrypt-wrapper branch this edit was a sed stage of
+`scripts/patchsqlite3.sh` (`before-step-call`) plus a second one that inserted
+the prototype behind `sqlite3.h`. On `combined` it is one hunk of
+`scripts/patchsqlite3.patch`, and the prototype is in `sqlite3mc_hooks.h`
+(`docs/combined.md`). The key hook of the same branch needs no edit to
+SQLite: it is called from `sqlite3mcHandleMainKey` and
+`sqlite3mcHandleAttachKey`, which the existing edits already call.
+
 `scripts/rekeyvacuum.sh` and `scripts/btreecopyfile.sh` (copies of
 `sqlite3RunVacuum` and `sqlite3BtreeCopyFile` for rekeying) are unchanged by
 this branch.
@@ -278,6 +292,7 @@ and blank lines.
 | main @ e7c32ac (29 sed edits) | 31 | 87 (72 / 7 / 8) | 4 |
 | this branch (`patchsqlite3.patch`, 39 hunks with 3 lines of context) | 43 | 114 (80 / 25 / 9) | 11 |
 | of which page encryption (P1-P16) | 15 (+1 line in `struct Pager`) | 47 (26 / 19 / 2) | 9 |
+| `combined` (this branch + the plaintext write hook W1; 40 hunks) | 44 | 121 (85 / 27 / 9) | 11 |
 | SQLCipher 4.20 vs SQLite 3.54.1 (13 core files; git diff hunks) | 51 hunks | about 570 lines | |
 
 Main already had 4 page-related regions (P15, P16, G1, G2). The branch adds 12
@@ -292,7 +307,7 @@ Code outside SQLite:
 |---|---|---|
 | `src/sqlite3mc_vfs.c` | 2745 | 1366 |
 | `src/sqlite3mc_pager.c` (new) | - | 454 |
-| `src/sqlite3mc_hooks.h` (new) | - | 104 |
+| `src/sqlite3mc_hooks.h` (new) | - | 104 (113 on `combined`, with `sqlite3mcBeforeStep`) |
 | `src/codecext.c` | 1125 | 1033 |
 
 ## 6. Formats and compatibility
@@ -606,7 +621,10 @@ Emscripten.
 Confirmed limitations of this branch:
 
 1. **Old hot journals opened without a key** (section 6): the database is left
-   half-updated. Follow the upgrade procedure (section 7). Detecting such a
+   half-updated. Follow the upgrade procedure (section 7). (On `combined`,
+   `sqlite3mc-run` recognizes such a journal by its checksums and never opens
+   the database without the right key while it exists; see
+   `docs/auto-encrypt-wrapper.md`, section 5.) Detecting such a
    journal without a key would need the page-1 probes this branch removes; a
    marker in the journal header would need two more edits to SQLite and still
    could not tell an old journal of an encrypted database from a journal of a

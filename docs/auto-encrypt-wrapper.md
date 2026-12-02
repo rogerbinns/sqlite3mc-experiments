@@ -370,9 +370,13 @@ change. The program has to retry, as it must after any schema change.
 executing the statement. `sqlite3_reset`, `sqlite3_finalize` and so
 `sqlite3_exec` report it as well.
 
-**The patch.** The call is one new stage in `scripts/patchsqlite3.sh`
-(`before-step-call`), plus its prototype. `src/sqlite3patched.c` was regenerated
-with it.
+**The patch.** The call is one edit to `sqlite3_step()` in SQLite. On this
+branch it was one new sed stage in `scripts/patchsqlite3.sh`
+(`before-step-call`), plus its prototype. On the `combined` branch, where the
+pager-hooks branch keeps all edits to SQLite as one unified diff, it is the
+hunk W1 of `scripts/patchsqlite3.patch` (`docs/pager-hooks.md`, section 3),
+and the prototype of `sqlite3mcBeforeStep` is in `src/sqlite3mc_hooks.h`.
+`src/sqlite3patched.c` was regenerated with it.
 
 ### 3.3 Why hooks, and why these two
 
