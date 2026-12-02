@@ -979,7 +979,7 @@ SQLITE_PRIVATE void sqlite3mcSetCodec(sqlite3* db, const char* zDbName, const ch
 ** This function returns a pointer to a buffer containing the encrypted
 ** page content. If a malloc fails, this function may return NULL.
 */
-SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdrMC* pPg)
+SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg)
 {
   sqlite3_file* pFile = sqlite3PagerFile(pPg->pPager);
   void* aData = (char*) pPg->pData;
@@ -2575,7 +2575,7 @@ sqlite3mcCheckVfs(const char* zVfs)
 }
 
 SQLITE_PRIVATE int
-sqlite3mcPagerHasCodec(PagerMC* pPager)
+sqlite3mcPagerHasCodec(Pager* pPager)
 {
   int hasCodec = 0;
   if (pPager->fd && pPager->fd->pMethods)   /* corresponds to isOpen(fd) */

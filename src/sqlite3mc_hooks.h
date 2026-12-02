@@ -1,0 +1,62 @@
+/*
+** Name:        sqlite3mc_hooks.h
+** Purpose:     Functions of SQLite3 Multiple Ciphers called from the patched SQLite
+** Created:     2026-12-02
+** License:     MIT
+**
+** scripts/patchsqlite3.patch edits the SQLite amalgamation in a few places so
+** that it calls into SQLite3 Multiple Ciphers. This header declares every
+** function called from those edits; nothing else in SQLite refers to SQLite3
+** Multiple Ciphers.
+**
+** The patched sqlite3.c includes this header directly after sqliteInt.h, so
+** SQLite's internal types (Pager, PgHdr, Pgno, ...) can be used here. The
+** functions are implemented in the SQLite3 Multiple Ciphers sources, which are
+** compiled in the same translation unit as SQLite (see sqlite3mc.c).
+*/
+
+#ifndef SQLITE3MC_HOOKS_H_
+#define SQLITE3MC_HOOKS_H_
+
+/*
+** Opening a database and attaching one: keys and cipher configuration given as
+** URI parameters or in ATTACH ... KEY, and the check that the requested VFS
+** can encrypt (it creates "multipleciphers-<vfs>" on demand).
+*/
+SQLITE_PRIVATE int sqlite3mcCheckVfs(const char*);
+SQLITE_PRIVATE int sqlite3mcHandleMainKey(sqlite3*, const char*);
+SQLITE_PRIVATE int sqlite3mcHandleAttachKey(sqlite3*, const char*, const char*, sqlite3_value*, char**);
+
+/*
+** PRAGMA statements: the cipher configuration pragmas (key, rekey, cipher, ...)
+** are handled before SQLITE_FCNTL_PRAGMA reaches the VFS.
+*/
+SQLITE_PRIVATE int sqlite3mcFileControlPragma(sqlite3*, const char*, int, void*);
+
+/*
+** Page encryption.
+*/
+SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg);
+SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
+
+/*
+** Temporary files: a temporary file is encrypted if any database of the
+** connection is encrypted (or PRAGMA encrypt_temp_db is set).
+*/
+SQLITE_PRIVATE int sqlite3mcOpenTempFile(Pager* pPager, sqlite3_file* pFile);
+SQLITE_PRIVATE int sqlite3mcOpenTempJournal(sqlite3* pDb, sqlite3_file* pFile);
+
+/*
+** Guards: a backup between databases with different page layouts is refused,
+** and VACUUM does not change the page size of an encrypted database.
+*/
+SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3*, const char*, sqlite3*, const char*);
+SQLITE_PRIVATE void sqlite3mcCodecGetKey(sqlite3* db, int nDb, void** zKey, int* nKey);
+
+/*
+** Library initialization and the built-in extensions of every connection.
+*/
+SQLITE_PRIVATE void sqlite3mcInitMemoryMethods();
+SQLITE_PRIVATE int sqlite3mc_builtin_extensions(sqlite3* db);
+
+#endif /* SQLITE3MC_HOOKS_H_ */

@@ -14767,22 +14767,6 @@ struct fts5_api {
 /******** End of fts5.h *********/
 #endif /* SQLITE3_H */
 
-/* Function prototypes of SQLite3 Multiple Ciphers */
-SQLITE_PRIVATE int sqlite3mcCheckVfs(const char*);
-SQLITE_PRIVATE int sqlite3mcFileControlPragma(sqlite3*, const char*, int, void*);
-SQLITE_PRIVATE int sqlite3mcHandleAttachKey(sqlite3*, const char*, const char*, sqlite3_value*, char**);
-SQLITE_PRIVATE int sqlite3mcHandleMainKey(sqlite3*, const char*);
-typedef struct PgHdr PgHdrMC;
-SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdrMC* pPg);
-typedef struct Pager PagerMC;
-SQLITE_PRIVATE int sqlite3mcOpenTempFile(PagerMC* pPager, sqlite3_file* pFile);
-SQLITE_PRIVATE int sqlite3mcOpenTempJournal(sqlite3* pDb, sqlite3_file* pFile);
-SQLITE_PRIVATE int sqlite3mcPagerHasCodec(PagerMC* pPager);
-SQLITE_PRIVATE void sqlite3mcInitMemoryMethods();
-SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3*, const char*, sqlite3*, const char*);
-SQLITE_PRIVATE void sqlite3mcCodecGetKey(sqlite3* db, int nDb, void** zKey, int* nKey);
-SQLITE_PRIVATE int sqlite3mc_builtin_extensions(sqlite3* db);
-
 /************** End of sqlite3.h *********************************************/
 /************** Continuing where we left off in sqliteInt.h ******************/
 
@@ -23216,6 +23200,9 @@ SQLITE_PRIVATE sqlite3_uint64 sqlite3Hwtime(void);
 #endif /* SQLITEINT_H */
 
 /************** End of sqliteInt.h *******************************************/
+
+/* SQLite3 Multiple Ciphers: the functions called from the edits in this file */
+#include "sqlite3mc_hooks.h"
 /************** Begin file os_common.h ***************************************/
 /*
 ** 2004 May 22

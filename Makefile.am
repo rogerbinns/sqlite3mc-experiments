@@ -116,6 +116,7 @@ noinst_HEADERS = \
     src/rijndael.h \
     src/sha1.h \
     src/sha2.h \
+    src/sqlite3mc_hooks.h \
     src/sqlite3mc_vfs.h \
     src/windirent.h
 

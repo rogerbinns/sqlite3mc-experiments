@@ -229,6 +229,7 @@ set(SQLITE3MC_BASE_SRCS
   src/sqlite3mc.c
   src/cipher_common.h
   src/cipher_config.h
+  src/sqlite3mc_hooks.h
   src/fastpbkdf2.h
   src/mystdint.h
   src/rijndael.h
