@@ -1,0 +1,16 @@
+@bin bin/sqlite3mc
+include/sqlite3mc/
+include/sqlite3mc/sqlite3.h
+include/sqlite3mc/sqlite3ext.h
+include/sqlite3mc/sqlite3mc.h
+include/sqlite3mc/sqlite3mc_version.h
+include/sqlite3mc/sqlite3mc_vfs.h
+lib/cmake/
+lib/cmake/sqlite3mc/
+lib/cmake/sqlite3mc/sqlite3mcConfig.cmake
+lib/cmake/sqlite3mc/sqlite3mcConfigVersion.cmake
+lib/cmake/sqlite3mc/sqlite3mcTargets${MODCMAKE_BUILD_SUFFIX}
+lib/cmake/sqlite3mc/sqlite3mcTargets.cmake
+@lib lib/libsqlite3mc.so.${LIBsqlite3mc_VERSION}
+lib/pkgconfig/sqlite3mc.pc
+@man man/man1/sqlite3mc.1
