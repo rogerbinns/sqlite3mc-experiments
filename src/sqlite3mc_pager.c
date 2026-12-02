@@ -45,6 +45,37 @@ SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager)
 }
 
 /*
+** sqlite3_backup_init(): a backup copies plaintext pages from the source's
+** cache into the destination's, where they are encrypted again; this works only
+** if both databases have the same page size and reserved bytes. Returns 1 if
+** the backup is possible: both databases are plain, or both are encrypted with
+** the same page layout. (3.31: the codec checks in backup.c)
+*/
+SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3* pSrc, const char* zSrc, sqlite3* pDest, const char* zDest)
+{
+  int ok = 1;
+  if (pSrc != pDest)
+  {
+    Codec* codecSrc = sqlite3mcGetCodec(pSrc, zSrc);
+    Codec* codecDest = sqlite3mcGetCodec(pDest, zDest);
+    if (codecSrc && codecDest)
+    {
+      /* Both databases have a codec, are encrypted, and have the same page size */
+      ok = sqlite3mcIsEncrypted(codecSrc) && sqlite3mcIsEncrypted(codecDest) &&
+           (sqlite3mcGetPageSizeReadCipher(codecSrc) == sqlite3mcGetPageSizeWriteCipher(codecDest)) &&
+           (sqlite3mcGetReservedReadCipher(codecSrc) == sqlite3mcGetReservedWriteCipher(codecDest));
+    }
+    else
+    {
+      /* At least one database has no codec */
+      /* Backup supported if both databases are plain databases */
+      ok = !codecSrc && !codecDest;
+    }
+  }
+  return ok;
+}
+
+/*
 ** The pager of database zDbName (NULL: "main") of a connection, or NULL.
 */
 static Pager* mcDbPager(sqlite3* db, const char* zDbName)

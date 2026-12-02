@@ -31,12 +31,7 @@ struct sqlite3mc_file
   sqlite3_file base;           /* sqlite3_file I/O methods */
   sqlite3_file* pFile;         /* Real underlying OS file */
   sqlite3mc_vfs* pVfsMC;       /* Pointer to the sqlite3mc_vfs object */
-  const char* zFileName;       /* File name */
   int openFlags;               /* Open flags */
-  sqlite3mc_file* pMainNext;   /* Next main db file */
-  sqlite3mc_file* pMainDb;     /* Main database to which this one is attached */
-  Codec* codec;                /* Codec if encrypted */
-  int pageSize;                /* Page size of temporary or transient database; WAL file: cached WAL page size */
   mcTempCipher* tempCipher;    /* Cipher of a temporary file opened without a name */
 };
 
@@ -47,8 +42,8 @@ struct sqlite3mc_file
 struct sqlite3mc_vfs
 {
   sqlite3_vfs base;      /* Multiple Ciphers VFS shim methods */
-  sqlite3_mutex* mutex;  /* Mutex to protect pMain */
-  sqlite3mc_file* pMain; /* List of main database files */
+  sqlite3_mutex* mutex;  /* Mutex to protect nOpenFiles */
+  int nOpenFiles;        /* Number of files open through this VFS */
 };
 
 #define REALVFS(p) ((sqlite3_vfs*)(((sqlite3mc_vfs*)(p))->base.pAppData))
@@ -559,7 +554,6 @@ static int mcTempFileSize(sqlite3mc_file* mcFile, sqlite3_int64* pSize)
 #define SQLITE3MC_VFS_NAME ("multipleciphers")
 
 #define SQLITE3MC_FCNTL_PVFS   0x3f98c078
-#define SQLITE3MC_FCNTL_PCODEC 0x3f98c079
 
 /*
 ** Global I/O method structure of SQLite3 Multiple Ciphers VFS
@@ -669,43 +663,13 @@ static sqlite3_io_methods* mcIoMethodsGlobal[] =
 */
 
 /*
-** Add an item to the list of main database files, if it is not already present.
+** Count the files open through the VFS: the VFS can only be destroyed when none is open.
 */
-static void mcMainListAdd(sqlite3mc_file* pFile)
+static void mcOpenFileCount(sqlite3mc_vfs* mcVfs, int delta)
 {
-  assert( (pFile->openFlags & SQLITE_OPEN_MAIN_DB) );
-  sqlite3_mutex_enter(pFile->pVfsMC->mutex);
-  pFile->pMainNext = pFile->pVfsMC->pMain;
-  pFile->pVfsMC->pMain = pFile;
-  sqlite3_mutex_leave(pFile->pVfsMC->mutex);
-}
-
-/*
-** Remove an item from the list of main database files.
-*/
-static void mcMainListRemove(sqlite3mc_file* pFile)
-{
-  sqlite3mc_file** pMainPrev;
-  sqlite3_mutex_enter(pFile->pVfsMC->mutex);
-  for (pMainPrev = &pFile->pVfsMC->pMain; *pMainPrev && *pMainPrev != pFile; pMainPrev = &((*pMainPrev)->pMainNext)){}
-  if (*pMainPrev) *pMainPrev = pFile->pMainNext;
-  pFile->pMainNext = 0;
-  sqlite3_mutex_leave(pFile->pVfsMC->mutex);
-}
-
-/*
-** Given that zFileName points to a buffer containing a database file name passed to
-** either the xOpen() or xAccess() VFS method, search the list of main database files
-** for a file handle opened by the same database connection on the corresponding
-** database file.
-*/
-static sqlite3mc_file* mcFindDbMainFileName(sqlite3mc_vfs* mcVfs, const char* zFileName)
-{
-  sqlite3mc_file* pDb;
   sqlite3_mutex_enter(mcVfs->mutex);
-  for (pDb = mcVfs->pMain; pDb && pDb->zFileName != zFileName; pDb = pDb->pMainNext){}
+  mcVfs->nOpenFiles += delta;
   sqlite3_mutex_leave(mcVfs->mutex);
-  return pDb;
 }
 
 /*
@@ -750,11 +714,10 @@ SQLITE_PRIVATE int sqlite3mcIsEncryptionSupported(sqlite3* db, const char* zDbNa
   return (pVfsMC != NULL);
 }
 
-static Codec* mcGetCodecFromBtree(Btree* pBt)
-{
-  return (pBt != NULL) ? (Codec*) sqlite3BtreePager(pBt)->mcCodec : NULL;
-}
-
+/*
+** Returns 1 if a database of the connection is encrypted (temporary files are
+** then encrypted as well), 0 if not, and -1 if there is no connection.
+*/
 SQLITE_PRIVATE int sqlite3mcIsAnyDbEncrypted(sqlite3* db)
 {
   int encrypted = -1;
@@ -765,9 +728,8 @@ SQLITE_PRIVATE int sqlite3mcIsAnyDbEncrypted(sqlite3* db)
     encrypted = 0;
     for (j = 0; j < nDb; ++j)
     {
-      if (j == 1) continue;
-      Codec* codec = mcGetCodecFromBtree(db->aDb[j].pBt);
-      if (codec != NULL && sqlite3mcIsEncrypted(codec))
+      if (j == 1 || db->aDb[j].pBt == NULL) continue;
+      if (sqlite3mcPagerHasCodec(sqlite3BtreePager(db->aDb[j].pBt)))
       {
         encrypted = 1;
         break;
@@ -812,7 +774,6 @@ SQLITE_PRIVATE int sqlite3mcOpenTempFile(Pager* pPager, sqlite3_file* pFile)
              pFile->pMethods == &mcIoMethodsGlobal4)
     {
       sqlite3mc_file* mcFile = (sqlite3mc_file*)pFile;
-      mcFile->pageSize = (int)pPager->pageSize;
 
       int forceEncrypt = mcCheckEncryptTempDb(mcFile, pPager->mcDb);
       if (!forceEncrypt && sqlite3mcIsAnyDbEncrypted(pPager->mcDb) == 0)
@@ -852,30 +813,6 @@ SQLITE_PRIVATE int sqlite3mcOpenTempJournal(sqlite3* pDb, sqlite3_file* pFile)
   return 0;
 }
 
-SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3* pSrc, const char* zSrc, sqlite3* pDest, const char* zDest)
-{
-  int ok = 1;
-  if (pSrc != pDest)
-  {
-    Codec* codecSrc = sqlite3mcGetCodec(pSrc, zSrc);
-    Codec* codecDest = sqlite3mcGetCodec(pDest, zDest);
-    if (codecSrc && codecDest)
-    {
-      /* Both databases have a codec, are encrypted, and have the same page size */
-      ok = sqlite3mcIsEncrypted(codecSrc) && sqlite3mcIsEncrypted(codecDest) &&
-           (sqlite3mcGetPageSizeReadCipher(codecSrc) == sqlite3mcGetPageSizeWriteCipher(codecDest)) &&
-           (sqlite3mcGetReservedReadCipher(codecSrc) == sqlite3mcGetReservedWriteCipher(codecDest));
-    }
-    else
-    {
-      /* At least one database has no codec */
-      /* Backup supported if both databases are plain databases */
-      ok = !codecSrc && !codecDest;
-    }
-  }
-  return ok;
-}
-
 /*
 ** Implementation of VFS methods
 */
@@ -888,70 +825,19 @@ static int mcVfsOpen(sqlite3_vfs* pVfs, const char* zName, sqlite3_file* pFile, 
   mcFile->pFile = (sqlite3_file*) &mcFile[1];
   mcFile->pVfsMC = mcVfs;
   mcFile->openFlags = flags;
-  mcFile->zFileName = zName;
-  mcFile->codec = 0;
-  mcFile->pMainDb = 0;
-  mcFile->pMainNext = 0;
-  mcFile->pageSize = 0;
   mcFile->tempCipher = 0;
 
   /*
-  ** For every file one of the following open flags is set.
-  ** If a valid filename is given, encryption is fully under
-  ** user/applicationcontrol (PRAGMA key). If the filename
-  ** is not given, the file is a temporary file. Encryption
-  ** will be enabled, if at least one database belonging to
-  ** the current connection is encrypted.
-  **
-  ** Typically with filename:
-  **   - SQLITE_OPEN_MAIN_DB
-  **   - SQLITE_OPEN_MAIN_JOURNAL
-  **   - SQLITE_OPEN_SUBJOURNAL
-  **   - SQLITE_OPEN_SUPER_JOURNAL
-  **   - SQLITE_OPEN_WAL
-  **
-  ** Always without filename:
-  **   - SQLITE_OPEN_TEMP_DB      (block size = page size)
-  **   - SQLITE_OPEN_TRANSIENT_DB (block size = page size)
-  **   - SQLITE_OPEN_TEMP_JOURNAL (default block size)
-  **
-  ** Super journals contains only administrative information
-  ** No encryption necessary
+  ** The pages of databases, journals and WAL files are encrypted by the pager
+  ** (sqlite3mc_pager.c). The VFS encrypts the files that SQLite opens without
+  ** a name: temporary and transient databases, temporary journals, statement
+  ** journals and sorter files. They are not encrypted if no database of the
+  ** connection is encrypted (see sqlite3mcOpenTempFile).
   */
   if (SQLITE3MC_ENCRYPT_TEMP_FILES && zName == NULL)
   {
     mcFile->tempCipher = mcTempCipherCreate();
     if (mcFile->tempCipher == NULL) return SQLITE_NOMEM;
-  }
-
-  if (zName)
-  {
-    if (flags & SQLITE_OPEN_MAIN_DB)
-    {
-      mcFile->zFileName = zName;
-      SQLITE3MC_DEBUG_LOG("mcVfsOpen MAIN: mcFile=%p fileName=%s\n", mcFile, mcFile->zFileName);
-    }
-    else if (flags & SQLITE_OPEN_MAIN_JOURNAL)
-    {
-      const char* dbFileName = sqlite3_filename_database(zName);
-      mcFile->pMainDb = mcFindDbMainFileName(mcFile->pVfsMC, dbFileName);
-      mcFile->zFileName = zName;
-      SQLITE3MC_DEBUG_LOG("mcVfsOpen MAIN Journal: mcFile=%p fileName=%s dbFileName=%s\n", mcFile, mcFile->zFileName, dbFileName);
-    }
-    else if (flags & SQLITE_OPEN_SUBJOURNAL)
-    {
-      const char* dbFileName = sqlite3_filename_database(zName);
-      mcFile->pMainDb = mcFindDbMainFileName(mcFile->pVfsMC, dbFileName);
-      mcFile->zFileName = zName;
-      SQLITE3MC_DEBUG_LOG("mcVfsOpen SUB Journal: mcFile=%p fileName=%s dbFileName=%s\n", mcFile, mcFile->zFileName, dbFileName);
-    }
-    else if (flags & SQLITE_OPEN_WAL)
-    {
-      const char* dbFileName = sqlite3_filename_database(zName);
-      mcFile->pMainDb = mcFindDbMainFileName(mcFile->pVfsMC, dbFileName);
-      mcFile->zFileName = zName;
-      SQLITE3MC_DEBUG_LOG("mcVfsOpen WAL Journal: mcFile=%p fileName=%s dbFileName=%s\n", mcFile, mcFile->zFileName, dbFileName);
-    }
   }
 
   rc = REALVFS(pVfs)->xOpen(REALVFS(pVfs), zName, mcFile->pFile, flags, pOutFlags);
@@ -960,7 +846,6 @@ static int mcVfsOpen(sqlite3_vfs* pVfs, const char* zName, sqlite3_file* pFile, 
     /*
     ** Real open succeeded
     ** Initialize methods (use same version number as underlying implementation
-    ** Register main database files
     */
     int ioMethodsVersion = mcFile->pFile->pMethods->iVersion;
     if (ioMethodsVersion < IOMETHODS_VERSION_MIN ||
@@ -983,10 +868,7 @@ static int mcVfsOpen(sqlite3_vfs* pVfs, const char* zName, sqlite3_file* pFile, 
     {
       pFile->pMethods = mcIoMethodsGlobal[ioMethodsVersion];
     }
-    if (flags & SQLITE_OPEN_MAIN_DB)
-    {
-      mcMainListAdd(mcFile);
-    }
+    mcOpenFileCount(mcVfs, 1);
   }
   else
   {
@@ -1080,27 +962,10 @@ static int mcIoClose(sqlite3_file* pFile)
   int rc;
   sqlite3mc_file* p = (sqlite3mc_file*) pFile;
 
-  /*
-  ** Unregister main database files
-  */
-  if (p->openFlags & SQLITE_OPEN_MAIN_DB)
-  {
-    mcMainListRemove(p);
-  }
-
-  /*
-  ** Release codec memory
-  */
-  if (p->codec)
-  {
-    sqlite3mcCodecFree(p->codec);
-    p->codec = 0;
-  }
   mcTempCipherFree(p->tempCipher);
   p->tempCipher = 0;
-
-  assert(p->pMainNext == 0 && p->pVfsMC->pMain != p);
   rc = REALFILE(pFile)->pMethods->xClose(REALFILE(pFile));
+  mcOpenFileCount(p->pVfsMC, -1);
   return rc;
 }
 
@@ -1180,12 +1045,6 @@ static int mcIoFileControl(sqlite3_file* pFile, int op, void* pArg)
         doReal = 0;
       }
       break;
-    case SQLITE3MC_FCNTL_PCODEC:
-    {
-      *(Codec**)pArg = p->codec;
-      doReal = 0;
-    }
-    break;
     /*
 **  case SQLITE_FCNTL_PDB:
 **    {
@@ -1351,7 +1210,7 @@ static void mcVfsDestroy(sqlite3_vfs* pVfs)
   if (pVfs && pVfs->xOpen == mcVfsOpen)
   {
     /* Destroy the VFS instance only if no file is referring to it any longer */
-    if (((sqlite3mc_vfs*) pVfs)->pMain == 0)
+    if (((sqlite3mc_vfs*) pVfs)->nOpenFiles == 0)
     {
       sqlite3_mutex_free(((sqlite3mc_vfs*)pVfs)->mutex);
       sqlite3_vfs_unregister(pVfs);
