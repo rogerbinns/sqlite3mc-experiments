@@ -193,6 +193,13 @@ needs 3.2; with an older OpenSSL it stays bundled (or is an error if requested
 explicitly). The logic is in `cmake/Sqlite3mcCrypto.cmake`; configure prints
 a summary line `sqlite3mc crypto: aes=... argon2=...`.
 
+LibreSSL 3.5 or later (OpenBSD's libcrypto; also packaged elsewhere) is
+accepted as the "openssl" library too: `crypto_openssl.c` has a branch for
+its OpenSSL 1.1 interface, and CMake and configure recognise it by
+`LIBRESSL_VERSION_NUMBER` (its `libcrypto.pc` reports 2.0.0 on OpenBSD and
+4.x elsewhere). Argon2 never comes from LibreSSL (it has none). Added by the
+distro-packaging branch; see `docs/distro-packaging.md`, section 10.
+
 CMake now installs `sqlite3mc.pc` as well (from the same `sqlite3mc.pc.in`).
 
 ### autoconf
