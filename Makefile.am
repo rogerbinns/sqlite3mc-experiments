@@ -173,7 +173,7 @@ sqlite3shell_LDFLAGS += -no-install
 endif
 
 # Tests for the cryptographic primitives (not installed, built like the shell).
-check_PROGRAMS = cryptotest tempfiletest oomtest rekeytest threadtest aestest crashtest vfsstacktest zeropagetest
+check_PROGRAMS = cryptotest tempfiletest oomtest rekeytest threadtest aestest crashtest vfsstacktest zeropagetest pagerhooktest
 cryptotest_SOURCES = test/cryptotest.c
 cryptotest_CFLAGS = $(sqlite3shell_CFLAGS)
 cryptotest_LDADD = $(sqlite3shell_LDADD)
@@ -210,3 +210,7 @@ zeropagetest_SOURCES = test/zeropagetest.c
 zeropagetest_CFLAGS = $(sqlite3shell_CFLAGS)
 zeropagetest_LDADD = $(sqlite3shell_LDADD)
 zeropagetest_LDFLAGS = $(sqlite3shell_LDFLAGS)
+pagerhooktest_SOURCES = test/pagerhooktest.c
+pagerhooktest_CFLAGS = $(sqlite3shell_CFLAGS)
+pagerhooktest_LDADD = $(sqlite3shell_LDADD)
+pagerhooktest_LDFLAGS = $(sqlite3shell_LDFLAGS)
