@@ -56,6 +56,12 @@ SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg);
 SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno, int eTarget, int* pRc);
 
 /*
+** The file change counter of page 1 counts on from the plaintext value, not
+** from the encrypted bytes that Pager.dbFileVers holds.
+*/
+SQLITE_PRIVATE u32 sqlite3mcPagerChangeCounter(PgHdr* pPg);
+
+/*
 ** Rolling back: pager_playback_one_page() writes a rollback-journal record back
 ** to the database file as it is stored, and decrypts it for the page cache.
 ** sqlite3mcPagerOldJournalChecksum() recognizes the records of a hot journal

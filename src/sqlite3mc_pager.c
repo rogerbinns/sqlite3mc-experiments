@@ -39,6 +39,17 @@ static Codec* mcPagerCodec(Pager* pPager)
   return (codec != NULL && sqlite3mcIsEncrypted(codec)) ? codec : NULL;
 }
 
+/*
+** Remember the plaintext change counter of page 1 with the bytes 24..39 of the
+** encrypted page 1 (see sqlite3mcPagerChangeCounter).
+*/
+static void mcRememberFileCounter(Codec* codec, const u8* fileVers, const u8* plainPage1)
+{
+  memcpy(codec->m_fileVers, fileVers, sizeof(codec->m_fileVers));
+  codec->m_fileCounter = sqlite3Get4byte(plainPage1 + 24);
+  codec->m_hasFileCounter = 1;
+}
+
 static int mcIsAllZero(const unsigned char* data, int n)
 {
   return n > 0 && data[0] == 0 && memcmp(data, data + 1, n - 1) == 0;
@@ -95,6 +106,11 @@ SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg)
     /* Never leave a partly decrypted page behind */
     memset(data, 0, pPager->pageSize);
   }
+  else if (pPg->pgno == 1)
+  {
+    /* readDbPage() has just copied the file's bytes 24..39 to Pager.dbFileVers */
+    mcRememberFileCounter(codec, (const u8*) pPager->dbFileVers, data);
+  }
   return rc;
 }
 
@@ -144,6 +160,11 @@ SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno
   {
     *pRc = rc;
     return NULL;
+  }
+  if (pgno == 1 && useWriteCipher && !pagerUseWal(pPager))
+  {
+    /* Page 1 goes to the database file, and Pager.dbFileVers will take its bytes 24..39 */
+    mcRememberFileCounter(codec, buffer + 24, (const u8*) pData);
   }
   return buffer;
 }
@@ -268,4 +289,37 @@ SQLITE_PRIVATE int sqlite3mcPagerPlaybackWrite(Pager* pPager, Pgno pgno, void* a
     codec->m_storedPgno = 0;
   }
   return sqlite3OsWrite(pPager->fd, pImage, pPager->pageSize, ofst);
+}
+
+/*
+** pager_write_changecounter(): the value of the file change counter (bytes
+** 24..27 of page 1) to increment.
+**
+** SQLite takes it from Pager.dbFileVers, its copy of bytes 24..39 of page 1 as
+** they are in the file, so that calling pager_write_changecounter() more than
+** once in a transaction writes the same value. For an encrypted database these
+** bytes are encrypted, and SQLite up to 3.31 counted on from the ciphertext.
+** For a cipher without a nonce (aes128cbc, aes256cbc, rc4) the ciphertext is a
+** function of the plaintext, so "ciphertext + 1" can run into a cycle and give
+** the file bytes of an earlier version again; another connection would then
+** miss a change and use its stale cache.
+**
+** Whenever page 1 is decrypted after it was read, or encrypted to be written to
+** the database file, the codec remembers its plaintext counter together with
+** its encrypted bytes 24..39 (mcRememberFileCounter). If Pager.dbFileVers
+** still holds those bytes, the plaintext counter belongs to it and is returned:
+** the same value an unencrypted database would count on from. Otherwise
+** Pager.dbFileVers is used as it is (after a rollback it holds the plaintext,
+** after a failed read 0xff bytes).
+*/
+SQLITE_PRIVATE u32 sqlite3mcPagerChangeCounter(PgHdr* pPg)
+{
+  Pager* pPager = pPg->pPager;
+  Codec* codec = mcPagerCodec(pPager);
+  if (codec != NULL && codec->m_hasFileCounter &&
+      memcmp(codec->m_fileVers, pPager->dbFileVers, sizeof(codec->m_fileVers)) == 0)
+  {
+    return codec->m_fileCounter;
+  }
+  return sqlite3Get4byte((u8*) pPager->dbFileVers);
 }

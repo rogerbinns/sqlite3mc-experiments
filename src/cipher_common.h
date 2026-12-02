@@ -169,6 +169,13 @@ typedef struct _Codec
   ** are kept in m_page (see sqlite3mcPagerPlaybackDecrypt), or 0.
   */
   Pgno          m_storedPgno;
+  /*
+  ** The plaintext file change counter of page 1 (bytes 24..27), and bytes 24..39 of page 1 as they
+  ** were in the file then (see sqlite3mcPagerChangeCounter)
+  */
+  int           m_hasFileCounter;
+  u32           m_fileCounter;
+  unsigned char m_fileVers[16];
 } Codec;
 
 #define CIPHER_PARAMS_SENTINEL  { "", 0, 0, 0, 0, 0, NULL, NULL }

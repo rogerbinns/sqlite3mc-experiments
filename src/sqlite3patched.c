@@ -62125,7 +62125,7 @@ static void pager_write_changecounter(PgHdr *pPg){
   if( NEVER(pPg==0) ) return;
 
   /* Increment the value just read and write it back to byte 24. */
-  change_counter = sqlite3Get4byte((u8*)pPg->pPager->dbFileVers)+1;
+  change_counter = sqlite3mcPagerChangeCounter(pPg)+1;  /* sqlite3mc: was dbFileVers */
   put32bits(((char*)pPg->pData)+24, change_counter);
 
   /* Also store the SQLite version number in bytes 96..99 and in
@@ -65426,7 +65426,9 @@ static int pager_incr_changecounter(Pager *pPager, int isDirectMode){
       if( DIRECT_MODE ){
         const void *zBuf;
         assert( pPager->dbFileSize>0 );
-        zBuf = pPgHdr->pData;
+        /* sqlite3mc: write the encrypted page 1
+        ** (3.31: CODEC2(pPager, pPgHdr->pData, 1, 6, rc=SQLITE_NOMEM_BKPT, zBuf)) */
+        zBuf = sqlite3mcPagerEncrypt(pPager, pPgHdr->pData, 1, SQLITE3MC_ENCRYPT_DB, &rc);
         if( rc==SQLITE_OK ){
           rc = sqlite3OsWrite(pPager->fd, zBuf, pPager->pageSize, 0);
           pPager->aStat[PAGER_STAT_WRITE]++;
