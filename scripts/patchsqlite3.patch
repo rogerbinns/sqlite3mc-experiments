@@ -1,0 +1,309 @@
+Edits that SQLite3 Multiple Ciphers makes to the SQLite amalgamation (sqlite3.c).
+
+Applied by scripts/patchsqlite3.sh with scripts/apply_patch_once.py: every hunk
+must apply exactly once, at the one place where its complete text (context and
+removed lines) occurs, or the script fails without writing any output. The line
+numbers in the hunk headers are informational only. The patch also applies with
+'patch --fuzz=0'.
+
+To change an edit, or to bring the patch to a new SQLite version:
+  1. python3 scripts/apply_patch_once.py scripts/patchsqlite3.patch sqlite3.c work.c
+     (for a new version, fix the hunks that failed by hand in work.c)
+  2. edit work.c
+  3. diff -u sqlite3.c work.c, keep this description, and replace the rest of
+     this file with the diff (file names: a/sqlite3.c and b/sqlite3.c).
+
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -14766,6 +14766,22 @@
+ 
+ /******** End of fts5.h *********/
+ #endif /* SQLITE3_H */
++ 
++/* Function prototypes of SQLite3 Multiple Ciphers */
++SQLITE_PRIVATE int sqlite3mcCheckVfs(const char*);
++SQLITE_PRIVATE int sqlite3mcFileControlPragma(sqlite3*, const char*, int, void*);
++SQLITE_PRIVATE int sqlite3mcHandleAttachKey(sqlite3*, const char*, const char*, sqlite3_value*, char**);
++SQLITE_PRIVATE int sqlite3mcHandleMainKey(sqlite3*, const char*);
++typedef struct PgHdr PgHdrMC;
++SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdrMC* pPg);
++typedef struct Pager PagerMC;
++SQLITE_PRIVATE int sqlite3mcOpenTempFile(PagerMC* pPager, sqlite3_file* pFile);
++SQLITE_PRIVATE int sqlite3mcOpenTempJournal(sqlite3* pDb, sqlite3_file* pFile);
++SQLITE_PRIVATE int sqlite3mcPagerHasCodec(PagerMC* pPager);
++SQLITE_PRIVATE void sqlite3mcInitMemoryMethods();
++SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3*, const char*, sqlite3*, const char*);
++SQLITE_PRIVATE void sqlite3mcCodecGetKey(sqlite3* db, int nDb, void** zKey, int* nKey);
++SQLITE_PRIVATE int sqlite3mc_builtin_extensions(sqlite3* db);
+ 
+ /************** End of sqlite3.h *********************************************/
+ /************** Continuing where we left off in sqliteInt.h ******************/
+@@ -19005,6 +19021,7 @@
+   void (*xUnlockNotify)(void **, int);  /* Unlock notify callback */
+   sqlite3 *pNextBlocked;        /* Next in list of all blocked connections */
+ #endif
++  void* mcConfig;
+ };
+ 
+ /*
+@@ -31995,6 +32012,12 @@
+   }
+   rc = sqlite3GlobalConfig.m.xInit(sqlite3GlobalConfig.m.pAppData);
+   if( rc!=SQLITE_OK ) memset(&mem0, 0, sizeof(mem0));
++
++  /* Initialize wrapper for memory management.*/
++  if( rc==SQLITE_OK ) {
++    sqlite3mcInitMemoryMethods();
++  }
++
+   return rc;
+ }
+ 
+@@ -40831,7 +40854,11 @@
+ /*
+ ** Maximum supported path-length.
+ */
++#if SQLITE3MC_MAX_PATHNAME > 512
++#define MAX_PATHNAME SQLITE3MC_MAX_PATHNAME
++#else
+ #define MAX_PATHNAME 512
++#endif
+ 
+ /*
+ ** Maximum supported symbolic links
+@@ -59662,6 +59689,7 @@
+ #ifdef SQLITE_ENABLE_SETLK_TIMEOUT
+   sqlite3 *dbWal;
+ #endif
++  sqlite3* mcDb;
+ };
+ 
+ /*
+@@ -59766,6 +59794,7 @@
+   assert( pPager->fd!=0 );
+   if( pPager->fd->pMethods==0 ) return 0;  /* Case (1) */
+   if( sqlite3PCacheIsDirty(pPager->pPCache) ) return 0; /* Failed (3) */
++  if( sqlite3mcPagerHasCodec(pPager) != 0 ) return 0;
+ #ifndef SQLITE_OMIT_WAL
+   if( pPager->pWal ){
+     u32 iRead = 0;
+@@ -60005,7 +60034,7 @@
+   if( pPager->errCode ){
+     pPager->xGet = getPageError;
+ #if SQLITE_MAX_MMAP_SIZE>0
+-  }else if( USEFETCH(pPager) ){
++  }else if( USEFETCH(pPager) && sqlite3mcPagerHasCodec(pPager) == 0 ){
+     pPager->xGet = getPageMMap;
+ #endif /* SQLITE_MAX_MMAP_SIZE>0 */
+   }else{
+@@ -62709,6 +62738,7 @@
+             SQLITE_OPEN_EXCLUSIVE | SQLITE_OPEN_DELETEONCLOSE;
+   rc = sqlite3OsOpen(pPager->pVfs, 0, pFile, vfsFlags, 0);
+   assert( rc!=SQLITE_OK || isOpen(pFile) );
++  sqlite3mcOpenTempFile(pPager, pFile);
+   return rc;
+ }
+ 
+@@ -63541,6 +63571,7 @@
+       nStmtSpill = -1;
+     }
+     rc = sqlite3JournalOpen(pPager->pVfs, 0, pPager->sjfd, flags, nStmtSpill);
++    sqlite3mcOpenTempFile(pPager, pPager->sjfd);
+   }
+   return rc;
+ }
+@@ -64892,6 +64923,7 @@
+           rc = sqlite3JournalOpen (
+               pVfs, pPager->zJournal, pPager->jfd, flags, nSpill
+           );
++          sqlite3mcOpenTempFile(pPager, pPager->jfd);
+         }
+       }
+       assert( rc!=SQLITE_OK || isOpen(pPager->jfd) );
+@@ -70927,7 +70959,7 @@
+   int rc;                         /* Result code from subfunctions */
+   void *pData;                    /* Data actually written */
+   u8 aFrame[WAL_FRAME_HDRSIZE];   /* Buffer to assemble frame-header in */
+-  pData = pPage->pData;
++  if( (pData = sqlite3mcPagerCodec(pPage))==0 ) return SQLITE_NOMEM_BKPT;
+   walEncodeFrame(p->pWal, pPage->pgno, nTruncate, pData, aFrame);
+   rc = walWriteToLog(p, aFrame, sizeof(aFrame), iOffset);
+   if( rc ) return rc;
+@@ -71112,7 +71144,7 @@
+         if( pWal->iReCksum==0 || iWrite<pWal->iReCksum ){
+           pWal->iReCksum = iWrite;
+         }
+-        pData = p->pData;
++        if( (pData = sqlite3mcPagerCodec(p))==0 ) return SQLITE_NOMEM;
+         rc = sqlite3OsWrite(pWal->pWalFd, pData, szPage, iOff);
+         if( rc ) return rc;
+         p->flags &= ~PGHDR_WAL_APPEND;
+@@ -72446,6 +72478,7 @@
+ 
+   sqlite3_mutex_enter(p->pBt->mutex);
+   p->pBt->db = p->db;
++  if (p->pBt->pPager) p->pBt->pPager->mcDb = p->db;
+   p->locked = 1;
+ }
+ 
+@@ -72484,6 +72517,7 @@
+ ** subsequent Btrees that desire a lock.
+ */
+ SQLITE_PRIVATE void sqlite3BtreeEnter(Btree *p){
++  if (!p->sharable && p->pBt->pPager) p->pBt->pPager->mcDb = p->db;
+   /* Some basic sanity checking on the Btree.  The list of Btrees
+   ** connected by pNext and pPrev should be in sorted order by
+   ** Btree.pBt value. All elements of the list should belong to
+@@ -72690,6 +72724,7 @@
+ */
+ 
+ SQLITE_PRIVATE void sqlite3BtreeEnter(Btree *p){
++  if (!p->sharable && p->pBt->pPager) p->pBt->pPager->mcDb = p->db;
+   p->pBt->db = p->db;
+ }
+ SQLITE_PRIVATE void sqlite3BtreeEnterAll(sqlite3 *db){
+@@ -72698,6 +72733,7 @@
+     Btree *p = db->aDb[i].pBt;
+     if( p ){
+       p->pBt->db = p->db;
++      if (p->pBt->pPager) p->pBt->pPager->mcDb = p->db;
+     }
+   }
+ }
+@@ -84552,6 +84588,14 @@
+   sqlite3_mutex_enter(pSrcDb->mutex);
+   sqlite3_mutex_enter(pDestDb->mutex);
+ 
++  /* Check whether databases are compatible with backup */
++  if (!sqlite3mcIsBackupSupported(pSrcDb, zSrcDb, pDestDb, zDestDb)){
++    sqlite3ErrorWithMsg(pDestDb, SQLITE_ERROR, "backup is not supported with incompatible source and target databases");
++    sqlite3_mutex_leave(pDestDb->mutex);
++    sqlite3_mutex_leave(pSrcDb->mutex);
++    return NULL;
++  }
++
+   if( pSrcDb==pDestDb ){
+     sqlite3ErrorWithMsg(
+         pDestDb, SQLITE_ERROR, "source and destination must be distinct"
+@@ -107873,6 +107917,7 @@
+   );
+   if( rc==SQLITE_OK ){
+     i64 max = SQLITE_MAX_MMAP_SIZE;
++    sqlite3mcOpenTempJournal(db, *ppFd);
+     sqlite3OsFileControlHint(*ppFd, SQLITE_FCNTL_MMAP_SIZE, (void*)&max);
+     if( nExtend>0 ){
+       vdbeSorterExtendFile(db, *ppFd, nExtend);
+@@ -109866,6 +109911,7 @@
+   int flags;                      /* xOpen flags */
+   sqlite3_vfs *pVfs;              /* The "real" underlying VFS */
+   const char *zJournal;           /* Name of the journal file */
++  sqlite3* mcDb;
+ };
+ 
+ /*
+@@ -109939,6 +109985,7 @@
+   memset(p, 0, sizeof(MemJournal));
+   rc = sqlite3OsOpen(copy.pVfs, copy.zJournal, pReal, copy.flags, 0);
+   if( rc==SQLITE_OK ){
++    sqlite3mcOpenTempJournal(copy.mcDb, pReal);
+     int nChunk = copy.nChunkSize;
+     i64 iOff = 0;
+     FileChunk *pIter;
+@@ -126102,6 +126149,11 @@
+   if( rc==SQLITE_OK && pNew->zDbSName==0 ){
+     rc = SQLITE_NOMEM_BKPT;
+   }
++
++  /* Handle KEY parameter. */
++  if( rc==SQLITE_OK && !REOPEN_AS_MEMDB(db) ){
++    rc = sqlite3mcHandleAttachKey(db, zName, zPath, argv[2], &zErrDyn);
++  }
+   sqlite3_free_filename( zPath );
+ 
+   /* If the file was opened successfully, read the schema for the new database.
+@@ -145808,7 +145860,7 @@
+   aFcntl[2] = zRight;
+   aFcntl[3] = 0;
+   db->busyHandler.nBusy = 0;
+-  rc = sqlite3_file_control(db, zDb, SQLITE_FCNTL_PRAGMA, (void*)aFcntl);
++  rc = sqlite3mcFileControlPragma(db, zDb, SQLITE_FCNTL_PRAGMA, (void*)aFcntl);
+   if( rc==SQLITE_OK ){
+     sqlite3VdbeSetNumCols(v, 1);
+     sqlite3VdbeSetColName(v, 0, COLNAME_NAME, aFcntl[0], SQLITE_TRANSIENT);
+@@ -162403,6 +162455,15 @@
+   assert( strcmp(pDb->zDbSName,zDbVacuum)==0 );
+   pTemp = pDb->pBt;
+   nRes = sqlite3BtreeGetRequestedReserve(pMain);
++
++  /* A VACUUM cannot change the pagesize of an encrypted database. */
++  if( db->nextPagesize ){
++    extern void sqlite3mcCodecGetKey(sqlite3*, int, void**, int*);
++    int nKey;
++    char *zKey;
++    sqlite3mcCodecGetKey(db, iDb, (void**)&zKey, &nKey);
++    if( nKey ) db->nextPagesize = 0;
++  }
+   if( pOut ){
+     sqlite3_file *id = sqlite3PagerFile(sqlite3BtreePager(pTemp));
+     i64 sz = 0;
+@@ -188434,6 +188495,7 @@
+ #ifdef SQLITE_EXTRA_AUTOEXT
+   SQLITE_EXTRA_AUTOEXT,
+ #endif
++  sqlite3mc_builtin_extensions,
+ };
+ 
+ #ifndef SQLITE_AMALGAMATION
+@@ -188648,10 +188710,17 @@
+     if( rc==SQLITE_OK ){
+       sqlite3PCacheBufferSetup( sqlite3GlobalConfig.pPage,
+           sqlite3GlobalConfig.szPage, sqlite3GlobalConfig.nPage);
++      int sqlite3mc_initialize(const char*);
++      rc = sqlite3mc_initialize(0);
+ #ifdef SQLITE_EXTRA_INIT_MUTEXED
++      if( rc==SQLITE_OK )
+       {
+         int SQLITE_EXTRA_INIT_MUTEXED(const char*);
+         rc = SQLITE_EXTRA_INIT_MUTEXED(0);
++        if( rc!=SQLITE_OK ){
++          void sqlite3mc_shutdown(void);
++          sqlite3mc_shutdown();
++        }
+       }
+ #endif
+     }
+@@ -188750,6 +188819,8 @@
+     void SQLITE_EXTRA_SHUTDOWN(void);
+     SQLITE_EXTRA_SHUTDOWN();
+ #endif
++    void sqlite3mc_shutdown(void);
++    sqlite3mc_shutdown();
+     sqlite3_os_end();
+     sqlite3_reset_auto_extension();
+     sqlite3GlobalConfig.isInit = 0;
+@@ -191699,6 +191770,13 @@
+     flags &= ~SQLITE_OPEN_URI;
+   }
+ 
++  /* Check VFS. */
++  rc = sqlite3mcCheckVfs(zVfs);
++  if( rc!=SQLITE_OK ){
++    *pzErrMsg = sqlite3_mprintf("could not create multipleciphers vfs");
++    goto parse_uri_out;
++  }
++
+   *ppVfs = sqlite3_vfs_find(zVfs);
+   if( *ppVfs==0 ){
+     *pzErrMsg = sqlite3_mprintf("no such vfs: %s", zVfs);
+@@ -192093,6 +192171,11 @@
+     sqlite3GlobalConfig.xSqllog(pArg, db, zFilename, 0);
+   }
+ #endif
++
++  /* Handle encryption related URI parameters. */
++  if( rc==SQLITE_OK ){
++    rc = sqlite3mcHandleMainKey(db, zOpen);
++  }
+   sqlite3_free_filename(zOpen);
+   return rc;
+ }
