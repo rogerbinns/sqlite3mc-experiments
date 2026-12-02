@@ -49,7 +49,7 @@ B=$W/build
 SH=$W/sys/sqlite3
 echo "system library of the shell: $(ldd "$SH" | grep sqlite)"
 
-export SQLITE3MC_RUN_DECISIONS=$W/decisions ASKPASS_LOG=$W/ask.log
+export SQLITE3MC_RUN_GUI_ERRORS=0 SQLITE3MC_RUN_DECISIONS=$W/decisions ASKPASS_LOG=$W/ask.log
 # mc: the shell with the drop-in library, hooks inactive (to create encrypted test databases)
 mc() { LD_PRELOAD=$B/libsqlite3.so.0 "$SH" "$@"; }
 run() { # run ANSWERS ARGS...: the wrapped shell; output in $W/out, $W/err

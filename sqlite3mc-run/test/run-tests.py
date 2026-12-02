@@ -50,6 +50,7 @@ def base_env():
         if k.startswith("SQLITE3MC_") or k in ("LD_PRELOAD", "DISPLAY", "WAYLAND_DISPLAY"):
             del env[k]
     env["SQLITE3MC_RUN_DECISIONS"] = os.path.join(WORK, "decisions")
+    env["SQLITE3MC_RUN_GUI_ERRORS"] = "0"     # messages on stderr only (the tests read them there)
     if os.environ.get("TEST_PRELOAD"):
         env["LD_PRELOAD"] = os.environ["TEST_PRELOAD"]   # e.g. the ASan runtime for a sanitizer build
     return env
@@ -482,10 +483,27 @@ print(r.stdout.strip() or 'ERR')
     check(w.out.strip() == "ERR" and len(w.asks) == 0, "--no-children: child uses the system SQLite", w.out + w.err)
 
 
+def test_no_terminal_messages():
+    print("no terminal (launched from a desktop): messages go to the log file (no display here)")
+    state = os.path.join(WORK, "state")
+    shutil.rmtree(state, ignore_errors=True)
+    log = os.path.join(state, "sqlite3mc-run", "messages.log")
+    p = os.path.join(WORK, "noterm.db")
+    create_db(p, ["PRAGMA cipher='chacha20'"], key="k", rows=3)
+    extra = {"SQLITE3MC_RUN_GUI_ERRORS": "", "XDG_STATE_HOME": state}
+    w = run_wrapped(py_app(READ_APP) + [p], ui_askpass=False, env_extra=extra)
+    text = open(log).read() if os.path.exists(log) else ""
+    check(w.rc != 0 and "no way to ask for the password" in text and "python3" in text,
+          "library error logged to messages.log", text[-300:])
+    w = run_wrapped(["no-such-program-xyz"], env_extra=extra)
+    text = open(log).read() if os.path.exists(log) else ""
+    check(w.rc == 127 and "no-such-program-xyz: command not found" in text, "launcher error logged", text[-300:])
+
+
 TESTS = [test_detect, test_once_per_file, test_wrong_password, test_cancel, test_encrypt_rollback,
          test_encrypt_wal, test_encrypt_new, test_later_never, test_password_mismatch, test_policy,
          test_no_ui, test_always_cancel, test_busy_connection, test_attach, test_tty, test_static_detection,
-         test_children]
+         test_children, test_no_terminal_messages]
 
 
 def main():

@@ -20,7 +20,7 @@ pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "  ok   $*"; }
 bad() { fail=$((fail+1)); echo "  FAIL $*"; }
 
-export SQLITE3MC_RUN_DECISIONS=$W/decisions
+export SQLITE3MC_RUN_GUI_ERRORS=0 SQLITE3MC_RUN_DECISIONS=$W/decisions
 export ASKPASS_LOG=$W/ask.log
 
 # mc SQL...: run SQL with SQLite3 Multiple Ciphers (hooks inactive) via python

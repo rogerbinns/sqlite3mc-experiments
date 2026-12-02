@@ -234,6 +234,46 @@ void mcOsMessage(const char* zMsg)
   free(w);
 }
 
+/*
+** Without a console (sqlite3mc-runw.exe sets SQLITE3MC_RUN_GUI_ERRORS=1) a
+** warning is shown in a message box and appended to
+** %LOCALAPPDATA%\sqlite3mc-run\messages.log. The message box is modal: a
+** separate thread would die with the program, which often exits right after
+** the error.
+*/
+void mcOsNotify(const char* zMsg)
+{
+  WCHAR dir[MAX_PATH + 40];
+  WCHAR* w = mcToWide(zMsg);
+  DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+  if (n > 0 && n < MAX_PATH)
+  {
+    HANDLE h;
+    wcscat(dir, L"\\sqlite3mc-run");
+    CreateDirectoryW(dir, NULL);
+    wcscat(dir, L"\\messages.log");
+    h = CreateFileW(dir, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+      char line[400];
+      DWORD written;
+      SYSTEMTIME t;
+      GetLocalTime(&t);
+      snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d %s[%lu]: ", t.wYear, t.wMonth, t.wDay,
+               t.wHour, t.wMinute, t.wSecond, mcOsProgramName(), (unsigned long) GetCurrentProcessId());
+      WriteFile(h, line, (DWORD) strlen(line), &written, NULL);
+      WriteFile(h, zMsg, (DWORD) strlen(zMsg), &written, NULL);
+      WriteFile(h, "\r\n", 2, &written, NULL);
+      CloseHandle(h);
+    }
+  }
+  if (w != NULL)
+  {
+    MessageBoxW(NULL, w, L"sqlite3mc-run", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+    free(w);
+  }
+}
+
 void mcOsInit(void (*xAtExit)(void))
 {
   atexit(xAtExit);

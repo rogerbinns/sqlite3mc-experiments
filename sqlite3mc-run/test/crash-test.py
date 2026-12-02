@@ -53,6 +53,7 @@ def env0():
         if k.startswith("SQLITE3MC_") or k in ("LD_PRELOAD", "DISPLAY", "WAYLAND_DISPLAY"):
             del env[k]
     env["SQLITE3MC_RUN_DECISIONS"] = os.path.join(WORK, "decisions")
+    env["SQLITE3MC_RUN_GUI_ERRORS"] = "0"     # messages on stderr only (the tests read them there)
     if os.environ.get("TEST_PRELOAD"):
         env["LD_PRELOAD"] = os.environ["TEST_PRELOAD"]   # e.g. the ASan runtime for a sanitizer build
     return env

@@ -64,6 +64,7 @@ static struct
   char* zDecisions;      /* SQLITE3MC_RUN_DECISIONS: file with "never encrypt" decisions */
   int maxTries;          /* SQLITE3MC_RUN_TRIES: password attempts per open */
   int backup;            /* SQLITE3MC_RUN_BACKUP: plaintext copy before encrypting */
+  int guiErrors;         /* SQLITE3MC_RUN_GUI_ERRORS: no terminal, show warnings in dialogs */
 } cfg;
 
 /* Paths below these prefixes are never encrypted (system and application data) */
@@ -98,7 +99,11 @@ static void mcLog(const char* zFormat, ...)
   }
 }
 
-/* Messages the user must see even without SQLITE3MC_RUN_VERBOSE */
+/*
+** Messages the user must see even without SQLITE3MC_RUN_VERBOSE. Without a
+** terminal (the launchers set SQLITE3MC_RUN_GUI_ERRORS=1 then), they are also
+** shown in a dialog and written to a log file: standard error goes nowhere.
+*/
 static void mcWarn(const char* zFormat, ...)
 {
   char* zMsg;
@@ -106,7 +111,11 @@ static void mcWarn(const char* zFormat, ...)
   va_start(ap, zFormat);
   zMsg = sqlite3_vmprintf(zFormat, ap);
   va_end(ap);
-  if (zMsg != NULL) mcOsMessage(zMsg);
+  if (zMsg != NULL)
+  {
+    mcOsMessage(zMsg);
+    if (cfg.guiErrors) mcOsNotify(zMsg);
+  }
   sqlite3_free(zMsg);
 }
 
@@ -1166,6 +1175,7 @@ int sqlite3mc_run_init(const char* zArg)
   cfg.maxTries = mcEnvInt("SQLITE3MC_RUN_TRIES", 3);
   if (cfg.maxTries < 1) cfg.maxTries = 1;
   cfg.backup = mcEnvInt("SQLITE3MC_RUN_BACKUP", 0);
+  cfg.guiErrors = mcEnvInt("SQLITE3MC_RUN_GUI_ERRORS", 0);
   cfg.zAskpass = mcStrDup(mcOsGetenv("SQLITE3MC_ASKPASS"));
   if (cfg.zAskpass != NULL && cfg.zAskpass[0] == 0) { free(cfg.zAskpass); cfg.zAskpass = NULL; }
   cfg.zGui = mcStrDup(mcOsGetenv("SQLITE3MC_RUN_GUI"));

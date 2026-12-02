@@ -33,6 +33,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "mcrun.h"
@@ -1020,4 +1021,107 @@ int mcUiAskChoice(const McUiRequest* req, int* pChoice)
   if (rc != MC_UI_UNAVAILABLE) return rc;
   if (mcHaveTerminal(0)) return mcTtyChoice(req, pChoice);
   return MC_UI_UNAVAILABLE;
+}
+
+/* ------------------------------------------------------------------ messages without terminal */
+
+/* Append the message to $XDG_STATE_HOME/sqlite3mc-run/messages.log (~/.local/state/...) */
+static void mcLogToFile(const char* zMsg)
+{
+  const char* zState = getenv("XDG_STATE_HOME");
+  const char* zHome = getenv("HOME");
+  char zDir[4096], zFile[4200];
+  FILE* f;
+  time_t now = time(NULL);
+  char zTime[32];
+  if (zState != NULL && *zState)
+  {
+    mkdir(zState, 0700);
+    snprintf(zDir, sizeof(zDir), "%s/sqlite3mc-run", zState);
+  }
+  else if (zHome != NULL && *zHome)
+  {
+    snprintf(zDir, sizeof(zDir), "%s/.local", zHome);
+    mkdir(zDir, 0700);
+    snprintf(zDir, sizeof(zDir), "%s/.local/state", zHome);
+    mkdir(zDir, 0700);
+    snprintf(zDir, sizeof(zDir), "%s/.local/state/sqlite3mc-run", zHome);
+  }
+  else return;
+  mkdir(zDir, 0700);
+  snprintf(zFile, sizeof(zFile), "%s/messages.log", zDir);
+  f = fopen(zFile, "a");
+  if (f == NULL) return;
+  strftime(zTime, sizeof(zTime), "%Y-%m-%d %H:%M:%S", localtime(&now));
+  fprintf(f, "%s %s[%ld]: %s\n", zTime, mcOsProgramName(), (long) getpid(), zMsg);
+  fclose(f);
+}
+
+/*
+** Start a program without waiting for it: "sh -c '"$@" &' sh PROGRAM ARGS..."
+** backgrounds it and exits at once, so the dialog stays up after the
+** application has exited and no zombie is left behind.
+*/
+static int mcSpawnDetached(const char* const* argv)
+{
+  const char* shArgv[24];
+  posix_spawn_file_actions_t fa;
+  char** env;
+  pid_t pid;
+  int i, rc, status;
+  shArgv[0] = "sh";
+  shArgv[1] = "-c";
+  shArgv[2] = "\"$@\" </dev/null >/dev/null 2>&1 &";
+  shArgv[3] = "sh";
+  for (i = 0; argv[i] != NULL && i < 19; ++i) shArgv[4 + i] = argv[i];
+  shArgv[4 + i] = NULL;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+  posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+  env = mcHelperEnv();
+  rc = posix_spawn(&pid, "/bin/sh", &fa, NULL, (char* const*) shArgv, env ? env : environ);
+  mcFreeEnv(env);
+  posix_spawn_file_actions_destroy(&fa);
+  if (rc != 0) return -1;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  return 0;
+}
+
+void mcOsNotify(const char* zMsg)
+{
+  static const char* const zTitle = "sqlite3mc-run";
+  const char* argv[12];
+  int i = 0;
+  mcLogToFile(zMsg);
+#ifdef __APPLE__
+  argv[i++] = "osascript"; argv[i++] = "-e"; argv[i++] = "on run argv";
+  argv[i++] = "-e"; argv[i++] = "display alert (item 2 of argv) message (item 1 of argv) as warning";
+  argv[i++] = "-e"; argv[i++] = "end run"; argv[i++] = zMsg; argv[i++] = zTitle; argv[i] = NULL;
+  mcSpawnDetached(argv);
+#else
+  char zPath[4096];
+  if (!mcHaveDisplay()) return;
+  if (mcFindProgram("zenity", zPath, sizeof(zPath)) == 0)
+  {
+    argv[i++] = "zenity"; argv[i++] = "--warning"; argv[i++] = "--no-markup";
+    argv[i++] = "--title"; argv[i++] = zTitle; argv[i++] = "--text"; argv[i++] = zMsg;
+  }
+  else if (mcFindProgram("kdialog", zPath, sizeof(zPath)) == 0)
+  {
+    argv[i++] = "kdialog"; argv[i++] = "--title"; argv[i++] = zTitle; argv[i++] = "--sorry"; argv[i++] = zMsg;
+  }
+  else if (mcFindProgram("yad", zPath, sizeof(zPath)) == 0)
+  {
+    argv[i++] = "yad"; argv[i++] = "--image=dialog-warning"; argv[i++] = "--button=OK:0";
+    argv[i++] = "--title"; argv[i++] = zTitle; argv[i++] = "--text"; argv[i++] = zMsg;
+  }
+  else if (mcFindProgram("notify-send", zPath, sizeof(zPath)) == 0)
+  {
+    argv[i++] = "notify-send"; argv[i++] = zTitle; argv[i++] = zMsg;
+  }
+  else return;     /* the log file is all there is */
+  argv[i] = NULL;
+  mcSpawnDetached(argv);
+#endif
 }

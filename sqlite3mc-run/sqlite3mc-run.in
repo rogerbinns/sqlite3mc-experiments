@@ -55,7 +55,69 @@ SQLITE3MC_RUN_DECISIONS (file of "never encrypt" decisions).
 EOF
 }
 
-warn() { printf '%s: %s\n' "$me" "$*" >&2; }
+# Started without a terminal (from a .desktop file, a file manager, the Dock):
+# standard error goes nowhere, so problems are shown in dialogs and logged.
+# SQLITE3MC_RUN_GUI_ERRORS=0 or 1 overrides the detection; the library reads it too.
+if [ -z "${SQLITE3MC_RUN_GUI_ERRORS:-}" ]; then
+  if [ -t 0 ] || [ -t 2 ]; then SQLITE3MC_RUN_GUI_ERRORS=0; else SQLITE3MC_RUN_GUI_ERRORS=1; fi
+fi
+export SQLITE3MC_RUN_GUI_ERRORS
+gui_msgs=
+
+log_message() {
+  d=${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/sqlite3mc-run
+  mkdir -p "$d" 2>/dev/null && printf '%s %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$me" "$1" >> "$d/messages.log"
+}
+
+# gui_dialog error|warning|question TEXT: show TEXT; for a question ("Run anyway?")
+# the status is 0 for yes. Without any dialog program the text is only logged
+# (and a notification sent, if possible), and a question counts as yes.
+gui_dialog() {
+  kind=$1; text=$2
+  log_message "$text"
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ "$kind" = question ]; then
+      osascript -e 'on run argv' -e 'display dialog (item 1 of argv) with title "sqlite3mc-run" buttons {"Cancel", "Run anyway"} default button "Cancel" with icon caution' -e 'end run' "$text" > /dev/null 2>&1
+      return $?
+    fi
+    osascript -e 'on run argv' -e 'display alert "sqlite3mc-run" message (item 1 of argv) as critical' -e 'end run' "$text" > /dev/null 2>&1
+    return 0
+  fi
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if command -v zenity > /dev/null 2>&1; then
+      case $kind in
+        question) zenity --question --no-markup --title sqlite3mc-run --text "$text" --ok-label "Run anyway" --cancel-label Cancel 2>/dev/null; return $? ;;
+        *)        zenity "--$kind" --no-markup --title sqlite3mc-run --text "$text" 2>/dev/null; return 0 ;;
+      esac
+    elif command -v kdialog > /dev/null 2>&1; then
+      case $kind in
+        question) kdialog --title sqlite3mc-run --continue-label "Run anyway" --warningcontinuecancel "$text" 2>/dev/null; return $? ;;
+        error)    kdialog --title sqlite3mc-run --error "$text" 2>/dev/null; return 0 ;;
+        *)        kdialog --title sqlite3mc-run --sorry "$text" 2>/dev/null; return 0 ;;
+      esac
+    elif command -v yad > /dev/null 2>&1; then
+      case $kind in
+        question) yad --title sqlite3mc-run --image=dialog-warning --text "$text" --button=Cancel:1 "--button=Run anyway:0" 2>/dev/null; return $? ;;
+        *)        yad --title sqlite3mc-run --image="dialog-$kind" --text "$text" --button=OK:0 2>/dev/null; return 0 ;;
+      esac
+    fi
+  fi
+  command -v notify-send > /dev/null 2>&1 && notify-send sqlite3mc-run "$text" 2>/dev/null
+  return 0
+}
+
+warn() {
+  printf '%s: %s\n' "$me" "$*" >&2
+  gui_msgs="$gui_msgs$*
+"
+}
+# die STATUS MESSAGE: also in a dialog when there is no terminal
+die() {
+  st=$1; shift
+  warn "$*"
+  [ "$SQLITE3MC_RUN_GUI_ERRORS" = 1 ] && gui_dialog error "$*"
+  exit "$st"
+}
 
 check_only=0
 sourceid_compat=0
@@ -79,12 +141,12 @@ while [ $# -gt 0 ]; do
     -h|--help)     usage; exit 0 ;;
     --version)     echo "$me $VERSION"; exit 0 ;;
     --)            shift; break ;;
-    -*)            warn "unknown option $1"; usage >&2; exit 2 ;;
+    -*)            usage >&2; die 2 "unknown option $1" ;;
     *)             break ;;
   esac
   shift
 done
-[ $# -gt 0 ] || { usage >&2; exit 2; }
+[ $# -gt 0 ] || { usage >&2; die 2 "no program given (to choose one in a window, use sqlite3mc-run-gui)"; }
 
 # Where the drop-in library is: installed location, or next to this script (build tree)
 os=$(uname -s)
@@ -98,11 +160,11 @@ for d in "$SQLITE3MC_RUN_LIBDIR" "$LIBDIR" "$here" "$here/../lib/sqlite3mc-run";
   case "$d" in ''|@*) continue ;; esac
   if [ -f "$d/$libname" ]; then lib=$(cd "$d" && pwd)/$libname; break; fi
 done
-[ -n "$lib" ] || { warn "can't find $libname (set SQLITE3MC_RUN_LIBDIR)"; exit 127; }
+[ -n "$lib" ] || die 127 "can't find $libname (set SQLITE3MC_RUN_LIBDIR)"
 
 # The program and, for scripts, their interpreter
 prog=$(command -v "$1" 2>/dev/null)
-[ -n "$prog" ] || { warn "$1: command not found"; exit 127; }
+[ -n "$prog" ] || die 127 "$1: command not found"
 
 # check_binary FILE: warn about what prevents the drop-in library from being used
 problems=0
@@ -164,6 +226,12 @@ check_binary "$prog"
 if [ $check_only = 1 ]; then
   [ $problems = 0 ] && echo "$me: $prog can be run with $lib" || echo "$me: see the warnings above"
   exit $problems
+fi
+
+# Without a terminal the warnings would go unseen: ask whether to run anyway
+if [ $problems = 1 ] && [ "$SQLITE3MC_RUN_GUI_ERRORS" = 1 ]; then
+  gui_dialog question "${gui_msgs}
+Run $(basename "$prog") anyway, without encryption for these databases?" || exit 1
 fi
 
 # The sqlite3 shell compares sqlite3_sourceid() with the version it was compiled for

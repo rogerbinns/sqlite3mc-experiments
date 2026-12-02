@@ -62,6 +62,14 @@ long mcOsPid(void);
 /* Write a message to the user (standard error, or the debug log) */
 void mcOsMessage(const char* zMsg);
 
+/*
+** Show a warning or error to a user who has no terminal: a dialog that does
+** not block the program where possible (zenity, kdialog, yad, osascript; a
+** message box on Windows), else a desktop notification; always appended to
+** a log file (messages.log in the user's state directory).
+*/
+void mcOsNotify(const char* zMsg);
+
 /* Called once at initialization: register exit handler etc. */
 void mcOsInit(void (*xAtExit)(void));
 
