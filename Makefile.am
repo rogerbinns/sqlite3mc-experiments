@@ -126,7 +126,10 @@ noinst_HEADERS = \
     src/sqlite3mc_vfs.h \
     src/windirent.h
 
-lib@SQLITE3MC_LIBNAME@_la_LDFLAGS = -no-undefined $(AM_LDFLAGS)
+# ABI version: soname libsqlite3mc.so.0, as SQLITE3MC_SOVERSION in CMakeLists.txt
+# (keep both in step; see docs/distro-packaging.md, "Soname policy"). 0:0:0 is
+# libtool's default, so this does not change the files that were built before.
+lib@SQLITE3MC_LIBNAME@_la_LDFLAGS = -no-undefined -version-info 0:0:0 $(AM_LDFLAGS)
 if HOST_WINDOWS
 lib@SQLITE3MC_LIBNAME@_la_LIBADD = src/sqlite3mc.res_o
 if USE_OS_RNG

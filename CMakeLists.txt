@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.24.0.0)
 set(SQLITE3MC_VERSION "2.8.0")
+# ABI version of the shared library: the soname is libsqlite3mc.so.<SOVERSION>
+# (libsqlite3mc.<SOVERSION>.dylib on macOS; no effect on Windows DLL names).
+# It changes only when the ABI changes incompatibly, not with the release
+# version; see docs/distro-packaging.md, "Soname policy". The autoconf build
+# sets the same with -version-info in Makefile.am: keep both in step.
+set(SQLITE3MC_SOVERSION 0)
 # All sources are C: without LANGUAGES, CMake also enables C++ and fails on
 # systems without a C++ compiler (e.g. minimal distribution build roots)
 project(sqlite3mc VERSION ${SQLITE3MC_VERSION} LANGUAGES C)
@@ -360,6 +366,13 @@ target_link_libraries(${SQLITE3MC_TARGET} PRIVATE
 if(NOT SQLITE3MC_STATIC)
   target_compile_definitions(${SQLITE3MC_TARGET} PRIVATE
     SQLITE_API=${SHARED_LIB_EXPORT_DEFINITION}
+  )
+  # libsqlite3mc.so.0.0.0 with soname libsqlite3mc.so.0, the same file names
+  # as libtool makes for -version-info 0:0:0 (before, the CMake build made an
+  # unversioned libsqlite3mc.so with no soname, which distributions cannot ship)
+  set_target_properties(${SQLITE3MC_TARGET} PROPERTIES
+    VERSION ${SQLITE3MC_SOVERSION}.0.0
+    SOVERSION ${SQLITE3MC_SOVERSION}
   )
 endif()
 
