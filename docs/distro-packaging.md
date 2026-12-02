@@ -210,7 +210,9 @@ primitive, which with `SQLITE3MC_CRYPTO=system` test the system's OpenSSL
 and libargon2 as they are linked), `aestest`, `rekeytest`, `vfsstacktest`,
 `tempfiletest` (four runs), `zeropagetest`, `oomtest`, `crashtest`,
 `threadtest`, `pagerhooktest` (page encryption at the pager, with the
-old-journal fixtures of `test/`; see `docs/pager-hooks.md`), and the five SQL scripts of `test/`, run by the shell. Each
+old-journal fixtures of `test/`; see `docs/pager-hooks.md`), `hooktest` (the
+key hook and the plaintext write hook; see `docs/auto-encrypt-wrapper.md`),
+and the five SQL scripts of `test/`, run by the shell. Each
 test runs in its own empty directory of the build tree
 (`cmake/Sqlite3mcRunTest.cmake`), so the source tree is not written to and
 the tests can be repeated.
@@ -715,8 +717,10 @@ changing the existing ones:
   `sqlite3mc-run` subpackage with `shlib_provides` cleared; the BSD ports:
   an option `RUN` that adds the files to the plist, and on FreeBSD/NetBSD the
   private directory needs no ldconfig hint.
-* The tests: the wrapper's own tests (task 4) are added to CTest with a new
-  label, so the packages' `ctest --label-exclude flaky` runs them too.
+* The tests: `test/hooktest.c`, the test of the two hooks in the library,
+  is in CTest already (combined branch). The wrapper's own tests
+  (`sqlite3mc-run/test/`) would be added with a new label, so the packages'
+  `ctest --label-exclude flaky` runs them too.
 
 
 ## 12. Open questions

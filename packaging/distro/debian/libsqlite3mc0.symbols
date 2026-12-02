@@ -356,6 +356,8 @@ libsqlite3mc.so.0 libsqlite3mc0 #MINVER#
  sqlite3mc_codec_data@Base 2.8.0
  sqlite3mc_config@Base 2.8.0
  sqlite3mc_config_cipher@Base 2.8.0
+ sqlite3mc_key_hook@Base 2.8.0
+ sqlite3mc_plaintext_write_hook@Base 2.8.0
  sqlite3mc_register_cipher@Base 2.8.0
  sqlite3mc_version@Base 2.8.0
  sqlite3mc_vfs_create@Base 2.8.0

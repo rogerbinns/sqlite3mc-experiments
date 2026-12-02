@@ -507,7 +507,7 @@ if(SQLITE3MC_BUILD_TESTS)
   enable_testing()
   set(_mc_test_programs
     cryptotest aestest rekeytest vfsstacktest tempfiletest zeropagetest oomtest crashtest threadtest
-    pagerhooktest
+    pagerhooktest hooktest
   )
   foreach(_t IN LISTS _mc_test_programs)
     add_executable(${_t} test/${_t}.c)
@@ -547,7 +547,7 @@ if(SQLITE3MC_BUILD_TESTS)
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Sqlite3mcRunTest.cmake)
   endfunction()
 
-  foreach(_t cryptotest aestest rekeytest vfsstacktest zeropagetest oomtest crashtest threadtest)
+  foreach(_t cryptotest aestest rekeytest vfsstacktest zeropagetest oomtest crashtest threadtest hooktest)
     _mc_add_test(${_t} ${_t})
   endforeach()
   # tempfiletest: the four runs of the CI
