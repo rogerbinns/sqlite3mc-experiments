@@ -35,7 +35,11 @@ Package: libsqlite3mc-dev
 Section: libdevel
 Architecture: any
 Multi-Arch: same
-Depends: libsqlite3mc0 (= ${binary:Version}),
+# libssl-dev and libargon2-dev: sqlite3mc.pc has "Requires.private: libcrypto
+# libargon2", and pkg-config needs those modules even for shared linking.
+Depends: libargon2-dev,
+         libsqlite3mc0 (= ${binary:Version}),
+         libssl-dev,
          ${misc:Depends},
 Description: SQLite 3 library with encryption - development files
  SQLite3 Multiple Ciphers is SQLite with an extension that encrypts
