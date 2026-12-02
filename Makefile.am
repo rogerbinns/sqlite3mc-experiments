@@ -107,6 +107,7 @@ noinst_HEADERS = \
     src/sha2.c \
     src/shathree.c \
     src/sqlite3.c \
+    src/sqlite3mc_pager.c \
     src/sqlite3mc_vfs.c \
     src/sqlite3mc_vle.c \
     src/uuid.c \

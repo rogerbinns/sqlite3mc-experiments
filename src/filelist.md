@@ -31,6 +31,7 @@ The following files constitute the kernel of the **SQLite3 Multiple Ciphers** en
 | sqlite3mc.c        | _Amalgamation_ of the complete **SQLite3 Multiple Ciphers** encryption extension |
 | sqlite3mc.h        | Header for the additional API functions of the **SQLite3 Multiple Ciphers** encryption extension |
 | sqlite3mc_hooks.h  | Declarations of the functions called from the edits to the **SQLite3** amalgamation (`scripts/patchsqlite3.patch`) |
+| sqlite3mc_pager.c  | Page encryption at the **SQLite3** pager (the hooks declared in `sqlite3mc_hooks.h`) |
 | sqlite3mc_vfs.c    | Implementation of the Multiple Ciphers VFS |
 | sqlite3mc_vfs.h    | Header for the additional API functions of the Multiple Ciphers VFS |
 

@@ -34,8 +34,12 @@ SQLITE_PRIVATE int sqlite3mcHandleAttachKey(sqlite3*, const char*, const char*, 
 SQLITE_PRIVATE int sqlite3mcFileControlPragma(sqlite3*, const char*, int, void*);
 
 /*
-** Page encryption.
+** Page encryption (sqlite3mc_pager.c).
+**
+** Pager.mcCodec holds the codec of an encrypted database (3.31: Pager.pCodec);
+** sqlite3mcPagerClose() frees it when the pager is closed.
 */
+SQLITE_PRIVATE void sqlite3mcPagerClose(Pager* pPager);
 SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 

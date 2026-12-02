@@ -58,15 +58,16 @@ To change an edit, or to bring the patch to a new SQLite version:
  
  /*
  ** Maximum supported symbolic links
-@@ -59662,6 +59676,7 @@
+@@ -59662,6 +59676,8 @@
  #ifdef SQLITE_ENABLE_SETLK_TIMEOUT
    sqlite3 *dbWal;
  #endif
 +  sqlite3* mcDb;
++  void *mcCodec;              /* sqlite3mc: codec of the database, or NULL (3.31: pCodec) */
  };
  
  /*
-@@ -59766,6 +59781,7 @@
+@@ -59766,6 +59782,7 @@
    assert( pPager->fd!=0 );
    if( pPager->fd->pMethods==0 ) return 0;  /* Case (1) */
    if( sqlite3PCacheIsDirty(pPager->pPCache) ) return 0; /* Failed (3) */
@@ -74,7 +75,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  #ifndef SQLITE_OMIT_WAL
    if( pPager->pWal ){
      u32 iRead = 0;
-@@ -60005,7 +60021,7 @@
+@@ -60005,7 +60022,7 @@
    if( pPager->errCode ){
      pPager->xGet = getPageError;
  #if SQLITE_MAX_MMAP_SIZE>0
@@ -83,7 +84,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      pPager->xGet = getPageMMap;
  #endif /* SQLITE_MAX_MMAP_SIZE>0 */
    }else{
-@@ -62709,6 +62725,7 @@
+@@ -62709,6 +62726,7 @@
              SQLITE_OPEN_EXCLUSIVE | SQLITE_OPEN_DELETEONCLOSE;
    rc = sqlite3OsOpen(pPager->pVfs, 0, pFile, vfsFlags, 0);
    assert( rc!=SQLITE_OK || isOpen(pFile) );
@@ -91,7 +92,16 @@ To change an edit, or to bring the patch to a new SQLite version:
    return rc;
  }
  
-@@ -63541,6 +63558,7 @@
+@@ -63238,6 +63256,8 @@
+   sqlite3OsClose(pPager->fd);
+   sqlite3PageFree(pTmp);
+   sqlite3PcacheClose(pPager->pPCache);
++  /* sqlite3mc: free the codec (3.31: "if( pPager->xCodecFree ) pPager->xCodecFree(pPager->pCodec);") */
++  sqlite3mcPagerClose(pPager);
+   assert( !pPager->aSavepoint && !pPager->pInJournal );
+   assert( !isOpen(pPager->jfd) && !isOpen(pPager->sjfd) );
+ 
+@@ -63541,6 +63561,7 @@
        nStmtSpill = -1;
      }
      rc = sqlite3JournalOpen(pPager->pVfs, 0, pPager->sjfd, flags, nStmtSpill);
@@ -99,7 +109,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    }
    return rc;
  }
-@@ -64892,6 +64910,7 @@
+@@ -64892,6 +64913,7 @@
            rc = sqlite3JournalOpen (
                pVfs, pPager->zJournal, pPager->jfd, flags, nSpill
            );
@@ -107,7 +117,7 @@ To change an edit, or to bring the patch to a new SQLite version:
          }
        }
        assert( rc!=SQLITE_OK || isOpen(pPager->jfd) );
-@@ -70927,7 +70946,7 @@
+@@ -70927,7 +70949,7 @@
    int rc;                         /* Result code from subfunctions */
    void *pData;                    /* Data actually written */
    u8 aFrame[WAL_FRAME_HDRSIZE];   /* Buffer to assemble frame-header in */
@@ -116,7 +126,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    walEncodeFrame(p->pWal, pPage->pgno, nTruncate, pData, aFrame);
    rc = walWriteToLog(p, aFrame, sizeof(aFrame), iOffset);
    if( rc ) return rc;
-@@ -71112,7 +71131,7 @@
+@@ -71112,7 +71134,7 @@
          if( pWal->iReCksum==0 || iWrite<pWal->iReCksum ){
            pWal->iReCksum = iWrite;
          }
@@ -125,7 +135,7 @@ To change an edit, or to bring the patch to a new SQLite version:
          rc = sqlite3OsWrite(pWal->pWalFd, pData, szPage, iOff);
          if( rc ) return rc;
          p->flags &= ~PGHDR_WAL_APPEND;
-@@ -72446,6 +72465,7 @@
+@@ -72446,6 +72468,7 @@
  
    sqlite3_mutex_enter(p->pBt->mutex);
    p->pBt->db = p->db;
@@ -133,7 +143,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    p->locked = 1;
  }
  
-@@ -72484,6 +72504,7 @@
+@@ -72484,6 +72507,7 @@
  ** subsequent Btrees that desire a lock.
  */
  SQLITE_PRIVATE void sqlite3BtreeEnter(Btree *p){
@@ -141,7 +151,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    /* Some basic sanity checking on the Btree.  The list of Btrees
    ** connected by pNext and pPrev should be in sorted order by
    ** Btree.pBt value. All elements of the list should belong to
-@@ -72690,6 +72711,7 @@
+@@ -72690,6 +72714,7 @@
  */
  
  SQLITE_PRIVATE void sqlite3BtreeEnter(Btree *p){
@@ -149,7 +159,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    p->pBt->db = p->db;
  }
  SQLITE_PRIVATE void sqlite3BtreeEnterAll(sqlite3 *db){
-@@ -72698,6 +72720,7 @@
+@@ -72698,6 +72723,7 @@
      Btree *p = db->aDb[i].pBt;
      if( p ){
        p->pBt->db = p->db;
@@ -157,7 +167,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      }
    }
  }
-@@ -84552,6 +84575,14 @@
+@@ -84552,6 +84578,14 @@
    sqlite3_mutex_enter(pSrcDb->mutex);
    sqlite3_mutex_enter(pDestDb->mutex);
  
@@ -172,7 +182,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( pSrcDb==pDestDb ){
      sqlite3ErrorWithMsg(
          pDestDb, SQLITE_ERROR, "source and destination must be distinct"
-@@ -107873,6 +107904,7 @@
+@@ -107873,6 +107907,7 @@
    );
    if( rc==SQLITE_OK ){
      i64 max = SQLITE_MAX_MMAP_SIZE;
@@ -180,7 +190,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      sqlite3OsFileControlHint(*ppFd, SQLITE_FCNTL_MMAP_SIZE, (void*)&max);
      if( nExtend>0 ){
        vdbeSorterExtendFile(db, *ppFd, nExtend);
-@@ -109866,6 +109898,7 @@
+@@ -109866,6 +109901,7 @@
    int flags;                      /* xOpen flags */
    sqlite3_vfs *pVfs;              /* The "real" underlying VFS */
    const char *zJournal;           /* Name of the journal file */
@@ -188,7 +198,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  };
  
  /*
-@@ -109939,6 +109972,7 @@
+@@ -109939,6 +109975,7 @@
    memset(p, 0, sizeof(MemJournal));
    rc = sqlite3OsOpen(copy.pVfs, copy.zJournal, pReal, copy.flags, 0);
    if( rc==SQLITE_OK ){
@@ -196,7 +206,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      int nChunk = copy.nChunkSize;
      i64 iOff = 0;
      FileChunk *pIter;
-@@ -126102,6 +126136,11 @@
+@@ -126102,6 +126139,11 @@
    if( rc==SQLITE_OK && pNew->zDbSName==0 ){
      rc = SQLITE_NOMEM_BKPT;
    }
@@ -208,7 +218,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    sqlite3_free_filename( zPath );
  
    /* If the file was opened successfully, read the schema for the new database.
-@@ -145808,7 +145847,7 @@
+@@ -145808,7 +145850,7 @@
    aFcntl[2] = zRight;
    aFcntl[3] = 0;
    db->busyHandler.nBusy = 0;
@@ -217,7 +227,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( rc==SQLITE_OK ){
      sqlite3VdbeSetNumCols(v, 1);
      sqlite3VdbeSetColName(v, 0, COLNAME_NAME, aFcntl[0], SQLITE_TRANSIENT);
-@@ -162403,6 +162442,15 @@
+@@ -162403,6 +162445,15 @@
    assert( strcmp(pDb->zDbSName,zDbVacuum)==0 );
    pTemp = pDb->pBt;
    nRes = sqlite3BtreeGetRequestedReserve(pMain);
@@ -233,7 +243,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( pOut ){
      sqlite3_file *id = sqlite3PagerFile(sqlite3BtreePager(pTemp));
      i64 sz = 0;
-@@ -188434,6 +188482,7 @@
+@@ -188434,6 +188485,7 @@
  #ifdef SQLITE_EXTRA_AUTOEXT
    SQLITE_EXTRA_AUTOEXT,
  #endif
@@ -241,7 +251,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  };
  
  #ifndef SQLITE_AMALGAMATION
-@@ -188648,10 +188697,17 @@
+@@ -188648,10 +188700,17 @@
      if( rc==SQLITE_OK ){
        sqlite3PCacheBufferSetup( sqlite3GlobalConfig.pPage,
            sqlite3GlobalConfig.szPage, sqlite3GlobalConfig.nPage);
@@ -259,7 +269,7 @@ To change an edit, or to bring the patch to a new SQLite version:
        }
  #endif
      }
-@@ -188750,6 +188806,8 @@
+@@ -188750,6 +188809,8 @@
      void SQLITE_EXTRA_SHUTDOWN(void);
      SQLITE_EXTRA_SHUTDOWN();
  #endif
@@ -268,7 +278,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      sqlite3_os_end();
      sqlite3_reset_auto_extension();
      sqlite3GlobalConfig.isInit = 0;
-@@ -191699,6 +191757,13 @@
+@@ -191699,6 +191760,13 @@
      flags &= ~SQLITE_OPEN_URI;
    }
  
@@ -282,7 +292,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    *ppVfs = sqlite3_vfs_find(zVfs);
    if( *ppVfs==0 ){
      *pzErrMsg = sqlite3_mprintf("no such vfs: %s", zVfs);
-@@ -192093,6 +192158,11 @@
+@@ -192093,6 +192161,11 @@
      sqlite3GlobalConfig.xSqllog(pArg, db, zFilename, 0);
    }
  #endif

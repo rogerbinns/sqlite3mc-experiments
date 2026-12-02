@@ -59677,6 +59677,7 @@ struct Pager {
   sqlite3 *dbWal;
 #endif
   sqlite3* mcDb;
+  void *mcCodec;              /* sqlite3mc: codec of the database, or NULL (3.31: pCodec) */
 };
 
 /*
@@ -63255,6 +63256,8 @@ SQLITE_PRIVATE int sqlite3PagerClose(Pager *pPager, sqlite3 *db){
   sqlite3OsClose(pPager->fd);
   sqlite3PageFree(pTmp);
   sqlite3PcacheClose(pPager->pPCache);
+  /* sqlite3mc: free the codec (3.31: "if( pPager->xCodecFree ) pPager->xCodecFree(pPager->pCodec);") */
+  sqlite3mcPagerClose(pPager);
   assert( !pPager->aSavepoint && !pPager->pInJournal );
   assert( !isOpen(pPager->jfd) && !isOpen(pPager->sjfd) );
 
