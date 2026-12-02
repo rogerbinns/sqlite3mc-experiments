@@ -1,6 +1,7 @@
-Version: 5
-
+version=4
 # Release tags are vX.Y.Z; the tarball is GitHub's archive of the tag.
-Template: GitHub
-Owner: utelle
-Project: SQLite3MultipleCiphers
+# (Format 4 rather than 5: uscan of Debian 13 and Ubuntu 24.04 does not
+# read format 5.)
+opts="filenamemangle=s%(?:.*?)?v?(\d[\d.]*)\.tar\.gz%@PACKAGE@-$1.tar.gz%" \
+  https://github.com/utelle/SQLite3MultipleCiphers/tags \
+  (?:.*?/)?v?@ANY_VERSION@\.tar\.gz

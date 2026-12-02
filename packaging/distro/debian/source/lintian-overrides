@@ -9,3 +9,7 @@ sqlite3mc source: debian-watch-does-not-check-openpgp-signature
 # Visual Studio projects and makefiles, test vectors, the compiler flags in
 # Makefile.am, markdown).
 sqlite3mc source: very-long-line-length-in-source-file
+
+# debian/watch format 4, which the uscan of Debian 13 and Ubuntu 24.04 reads
+# (they do not know format 5).
+sqlite3mc source: older-debian-watch-file-standard 4 [debian/watch]
