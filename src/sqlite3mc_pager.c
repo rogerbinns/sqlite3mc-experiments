@@ -101,15 +101,6 @@ SQLITE_PRIVATE void sqlite3mcSetCodec(sqlite3* db, const char* zDbName, Codec* c
 }
 
 /*
-** WAL frames: the encrypted page to write (NULL on failure).
-*/
-SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg)
-{
-  int rc = SQLITE_OK;
-  return sqlite3mcPagerEncrypt(pPg->pPager, pPg->pData, pPg->pgno, SQLITE3MC_ENCRYPT_DB, &rc);
-}
-
-/*
 ** Remember the plaintext change counter of page 1 with the bytes 24..39 of the
 ** encrypted page 1 (see sqlite3mcPagerChangeCounter).
 */

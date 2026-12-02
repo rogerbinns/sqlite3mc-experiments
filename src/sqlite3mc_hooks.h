@@ -76,7 +76,6 @@ SQLITE_PRIVATE u32 sqlite3mcPagerChangeCounter(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerOldJournalChecksum(Pager* pPager, Pgno pgno, const void* aData, u32 cksum);
 SQLITE_PRIVATE int sqlite3mcPagerPlaybackDecrypt(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl);
 SQLITE_PRIVATE int sqlite3mcPagerPlaybackWrite(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl, i64 ofst);
-SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 
 /*

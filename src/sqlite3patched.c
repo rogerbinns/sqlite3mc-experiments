@@ -70973,7 +70973,10 @@ static int walWriteOneFrame(
   int rc;                         /* Result code from subfunctions */
   void *pData;                    /* Data actually written */
   u8 aFrame[WAL_FRAME_HDRSIZE];   /* Buffer to assemble frame-header in */
-  if( (pData = sqlite3mcPagerCodec(pPage))==0 ) return SQLITE_NOMEM_BKPT;
+  /* sqlite3mc: write the encrypted page
+  ** (3.31: "if( (pData = sqlite3PagerCodec(pPage))==0 ) return SQLITE_NOMEM_BKPT;") */
+  pData = sqlite3mcPagerEncrypt(pPage->pPager, pPage->pData, pPage->pgno, SQLITE3MC_ENCRYPT_DB, &rc);
+  if( pData==0 ) return rc;
   walEncodeFrame(p->pWal, pPage->pgno, nTruncate, pData, aFrame);
   rc = walWriteToLog(p, aFrame, sizeof(aFrame), iOffset);
   if( rc ) return rc;
@@ -71158,7 +71161,10 @@ static int walFrames(
         if( pWal->iReCksum==0 || iWrite<pWal->iReCksum ){
           pWal->iReCksum = iWrite;
         }
-        if( (pData = sqlite3mcPagerCodec(p))==0 ) return SQLITE_NOMEM;
+        /* sqlite3mc: write the encrypted page
+        ** (3.31: "if( (pData = sqlite3PagerCodec(p))==0 ) return SQLITE_NOMEM;") */
+        pData = sqlite3mcPagerEncrypt(p->pPager, p->pData, p->pgno, SQLITE3MC_ENCRYPT_DB, &rc);
+        if( pData==0 ) return rc;
         rc = sqlite3OsWrite(pWal->pWalFd, pData, szPage, iOff);
         if( rc ) return rc;
         p->flags &= ~PGHDR_WAL_APPEND;
