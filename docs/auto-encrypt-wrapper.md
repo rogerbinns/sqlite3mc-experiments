@@ -558,11 +558,11 @@ file without a key.
    - Empty or missing file → `SQLITE_NOTFOUND` (a new database).
    - Size not a multiple of 512 → `SQLITE_NOTFOUND`; SQLite reports "file is
      not a database" as usual.
-2. **Recover an interrupted encryption.** If a rollback journal exists, open a
-   probe connection without key. SQLite3 Multiple Ciphers' journal guard lets a
-   hot journal with *plaintext* records play back without key, and refuses one
-   with encrypted records. If the database is plaintext afterwards, it was an
-   interrupted encrypt-on-first-write; a message says so.
+2. **Recover an interrupted encryption.** If a hot rollback journal exists
+   whose records SQLite rolls back as stored (see "Hot journal" below), open a
+   probe connection without key; SQLite plays the journal back. If the
+   database is plaintext afterwards, it was an interrupted
+   encrypt-on-first-write; a message says so.
 3. **A known file.** If the file (by identity, section 7) was opened before
    in this process, the remembered password and format are applied without
    probing.
@@ -630,13 +630,31 @@ sometimes two.
   it.
 
 **Hot journal of an encrypted database.** A read-only connection can't read a
-database with a hot journal, so the probe then opens read-write and SQLite
-plays the journal back. With a wrong key, the HJ guard of SQLite3 Multiple
-Ciphers (`mcHotJournalKeyCheck`) refuses the playback of a synced journal. A
-journal written without sync (`synchronous=OFF`, `nRec = 0xffffffff`) can't be
-checked. In that case the unauthenticated formats (aes128cbc, aes256cbc, rc4)
-are **not probed**: a wrong key would decrypt into garbage, and SQLite would
-end the playback early and delete the journal.
+database with a hot journal. SQLite3 Multiple Ciphers encrypts pages in the
+pager (`docs/pager-hooks.md`): a journal record holds the page as stored in
+the database file, its checksum covers the stored bytes, and the rollback
+writes it back as stored. Such a journal is rolled back correctly with any key
+or none. A hot journal left by a version **before the pager hooks** is
+different: its checksums cover the plaintext, and a connection without the
+right key and format takes the first record for the end of the journal,
+deletes the journal, and leaves the database half-updated (the VFS of those
+versions refused such a playback; the pager hooks don't). So `mcJournalState`
+reads the journal header and checks the checksums of the first 8 records
+against their stored bytes:
+
+- they match (or there is no complete record): a journal of this version, or
+  of a plaintext database. Probes open the database read-write and SQLite
+  rolls the journal back, correctly whatever key the probe uses;
+- a checksum does not match: a journal of an older version (or a torn
+  record). The probes then open the database file alone, read-only with the
+  URI parameter `immutable=1`: SQLite neither locks the file nor looks at the
+  journal. The key is checked against the pages as they are in the file. Once
+  a format reads the schema, the program's connection is keyed with it and
+  rolls the journal back, with the right key. A page that the crash left torn
+  can make every probe fail; the database and its journal are then left
+  untouched, and the open fails with "wrong password".
+
+`run-tests.py` checks both kinds, with a wrong password typed first.
 
 ---
 
@@ -777,12 +795,12 @@ would write to a plaintext database file.
    3. `PRAGMA locking_mode=EXCLUSIVE`, `BEGIN IMMEDIATE`, `COMMIT`. This takes
       the write lock and **keeps it after COMMIT**. Taking it plays back any
       hot journal *before* a key exists. While it is held, no other process can
-      start a write, so none can crash mid-write and leave a hot journal that
-      the rekey's write transaction would then play back with the new key.
-      That is finding **RH** of the formal review. The tree already contains a
-      fix for RH (a read transaction before the cipher switch), and its comment
-      describes a remaining multi-process window. Holding the lock closes that
-      window for this caller.
+      start a write. This was written against finding **RH** of the formal
+      review: another process crashes mid-write and leaves a hot journal that
+      the rekey's write transaction plays back with the new key. With page
+      encryption in the pager (`docs/pager-hooks.md`) a hot journal is written
+      back as stored, whatever the key, so RH can't happen any more. The step
+      is kept: it costs nothing.
    4. `synchronous=FULL` if it was lower.
    5. With `--backup`: `VACUUM schema INTO '<file>.sqlite3mc-backup'`, a
       plaintext copy, deliberately. It fails, and so does the encryption, if
@@ -1182,11 +1200,10 @@ minutes.
    is indistinguishable from none. Would you rather have the hook refuse in
    that case, or have `sqlite3_rekey_v2` accept a transaction that holds no
    locks?
-3. **Rekey while holding a write lock.** The wrapper closes RH's remaining
+3. **Rekey while holding a write lock.** The wrapper closed RH's remaining
    window from outside (`locking_mode=EXCLUSIVE` + `BEGIN IMMEDIATE` before the
-   rekey). Should `sqlite3_rekey_v2` take the write lock itself before
-   switching ciphers? The formal review's note says that closing the window
-   fully needs the write transaction first.
+   rekey). With the pager hooks RH can't happen (section 8, step 6.3), so this
+   question is moot once they are merged; the step stays harmless.
 4. **ATTACH without KEY copies the main codec (key *and* salt).** An attached
    database that has its own salt therefore can't be opened with the main
    password; only new attached files work. This is unchanged here, and

@@ -416,6 +416,78 @@ print(c.execute('select count(*) from main.t').fetchone()[0], c.execute('select 
     check(w.rc == 0 and w.out.split() == ["2", "4"] and len(w.asks) == 1, "attached and read", w.err)
 
 
+STATE_SQL = ("SELECT count(*) || ':' || sum(length(b)) || ':' || sum(a * unicode(substr(b, 1 + a % 17, 1))) "
+             "FROM t")
+
+
+def read_state(path, key, pragmas=()):
+    """STATE_SQL read with SQLite3 Multiple Ciphers and the key (rolls a hot journal back), or the error."""
+    code = f"""
+import sqlite3
+try:
+    c = sqlite3.connect({path!r})
+    for p in {list(pragmas)!r}:
+        c.execute(p).fetchall()
+    c.execute("PRAGMA key=" + repr({key!r})).fetchall()
+    print(c.execute({STATE_SQL!r}).fetchone()[0])
+except Exception as e:
+    print('ERR', e)
+"""
+    return mc_python(code).strip()
+
+
+def test_hot_journal():
+    print("hot journal of an encrypted database: a wrong password first never damages it")
+    # Journals of this version: rolled back as stored, whatever key the probes use
+    # (a writer killed in the middle of a transaction that spilled pages to the file)
+    for cipher in ("chacha20", "aes256cbc"):
+        p = os.path.join(WORK, f"hot-{cipher}.db")
+        for suffix in ("", "-journal"):
+            if os.path.exists(p + suffix):
+                os.remove(p + suffix)
+        code = f"""
+import sqlite3, os
+c = sqlite3.connect({p!r}, isolation_level=None)
+c.execute("PRAGMA cipher={cipher!r}").fetchall()
+c.execute("PRAGMA key='right'").fetchall()
+c.execute("CREATE TABLE t(a INTEGER PRIMARY KEY, b)")
+c.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) "
+          "INSERT INTO t(b) SELECT printf('%.500c', 'x') FROM n")
+print(c.execute({STATE_SQL!r}).fetchone()[0], flush=True)
+c.execute("PRAGMA cache_size=5")
+c.execute("BEGIN")
+c.execute("UPDATE t SET b = upper(b) || 'y'")
+c.execute("DELETE FROM t WHERE a > 300")
+os._exit(0)
+"""
+        before = mc_python(code).strip()
+        hot = os.path.exists(p + "-journal")
+        w = run_wrapped(py_app(READ_APP) + [p], answers="wrong|right")
+        after = read_state(p, "right", [f"PRAGMA cipher={cipher!r}"])
+        check(hot and w.rc == 0 and len(w.asks) == 2 and after == before,
+              f"{cipher}: journal of this version, wrong then right password: state {after}, expected {before}",
+              f"hot={hot} rc={w.rc} asks={len(w.asks)} {w.err[-300:]}")
+    # Journals of a version before the pager hooks: their checksums cover the plaintext,
+    # so only the right key rolls them back (fixtures of test/pagerhooktest.c)
+    fixtures = os.path.join(HERE, "..", "..", "test")
+    for cipher in ("chacha20", "aes256cbc", "rc4"):
+        src = os.path.join(fixtures, f"oldjournal-{cipher}.db3")
+        if not os.path.exists(src):
+            check(False, f"{cipher}: fixture {src} not found")
+            continue
+        p = os.path.join(WORK, f"oldjournal-{cipher}.db")
+        shutil.copyfile(src, p)
+        shutil.copyfile(src + "-journal", p + "-journal")
+        pragmas = [f"PRAGMA cipher={cipher!r}"] + (["PRAGMA legacy_page_size=1024"] if cipher == "rc4" else [])
+        opts = ["--try=rc4:legacy_page_size=1024"] if cipher == "rc4" else []
+        w = run_wrapped(py_app(READ_APP) + [p], answers="wrong|oldjournal-key", opts=opts)
+        after = read_state(p, "oldjournal-key", pragmas)
+        check(w.rc == 0 and w.out.strip() == "40" and len(w.asks) == 2 and after == "40:6711:50358"
+              and not os.path.exists(p + "-journal"),
+              f"{cipher}: journal of an older version, wrong then right password: state {after}",
+              f"rc={w.rc} asks={len(w.asks)} {w.err[-300:]}")
+
+
 def test_tty():
     print("terminal prompt (pty): echo off, prompt shows the file")
     p = os.path.join(WORK, "tty.db")
@@ -502,7 +574,7 @@ def test_no_terminal_messages():
 
 TESTS = [test_detect, test_once_per_file, test_wrong_password, test_cancel, test_encrypt_rollback,
          test_encrypt_wal, test_encrypt_new, test_later_never, test_password_mismatch, test_policy,
-         test_no_ui, test_always_cancel, test_busy_connection, test_attach, test_tty, test_static_detection,
+         test_no_ui, test_always_cancel, test_busy_connection, test_attach, test_hot_journal, test_tty, test_static_detection,
          test_children, test_no_terminal_messages]
 
 
