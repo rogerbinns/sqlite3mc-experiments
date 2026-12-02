@@ -1,0 +1,433 @@
+#!/bin/sh
+# sqlite3mc-run-gui - run programs with encryption from the desktop (Linux, BSD)
+#
+# The desktop side of sqlite3mc-run, for users without a terminal:
+#   sqlite3mc-run-gui                 a window: choose an installed application
+#                                     (or any program), then run it with encryption,
+#                                     create a menu entry / desktop launcher for it,
+#                                     or remove entries created earlier
+#   sqlite3mc-run-gui FILE...         run FILE with encryption: a .desktop file or
+#                                     an executable ("Open with", file managers)
+#   sqlite3mc-run-gui --list-apps     the applications it offers, as text
+#   sqlite3mc-run-gui --help
+#
+# Dialogs: zenity, kdialog or yad (SQLITE3MC_RUN_GUI_TOOL chooses). Without any
+# of them, errors go to notify-send and the log file
+# $XDG_STATE_HOME/sqlite3mc-run/messages.log.
+#
+# It only starts sqlite3mc-run; the encryption itself happens in the program.
+# License: MIT
+
+VERSION="@VERSION@"
+me=sqlite3mc-run-gui
+TITLE="Run with encryption"
+MARK=X-SQLite3MC-Run-Wrapped
+TAB=$(printf '\t')
+NL='
+'
+
+here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+RUN=$here/sqlite3mc-run
+[ -x "$RUN" ] || RUN=$(command -v sqlite3mc-run 2>/dev/null)
+DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+APPS_DIR=$DATA_HOME/applications
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/sqlite3mc-run-gui.XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
+# Programs started from here have no terminal: let sqlite3mc-run report in dialogs
+SQLITE3MC_RUN_GUI_ERRORS=${SQLITE3MC_RUN_GUI_ERRORS:-1}
+export SQLITE3MC_RUN_GUI_ERRORS
+
+usage() {
+  cat <<EOF
+Usage: $me [FILE...]
+
+Without FILE: a window to choose an installed application (or any program)
+and run it with SQLite3 Multiple Ciphers encryption, create a menu entry or a
+desktop launcher that always does so, or remove such entries.
+With FILE (a .desktop file or an executable): run it with encryption.
+--list-apps prints the applications the window offers (file and name).
+
+Dialogs use zenity, kdialog or yad (SQLITE3MC_RUN_GUI_TOOL=zenity|kdialog|yad).
+See sqlite3mc-run(1).
+EOF
+}
+
+# ------------------------------------------------------------------ dialogs
+
+log_message() {
+  d=${XDG_STATE_HOME:-$HOME/.local/state}/sqlite3mc-run
+  mkdir -p "$d" 2>/dev/null && printf '%s %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$me" "$1" >> "$d/messages.log"
+}
+
+TOOL=${SQLITE3MC_RUN_GUI_TOOL:-}
+if [ -z "$TOOL" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  case "${XDG_CURRENT_DESKTOP:-}" in *KDE*) command -v kdialog > /dev/null 2>&1 && TOOL=kdialog ;; esac
+  for t in zenity kdialog yad; do
+    [ -z "$TOOL" ] && command -v $t > /dev/null 2>&1 && TOOL=$t
+  done
+fi
+
+d_error() {
+  printf '%s: %s\n' "$me" "$1" >&2
+  log_message "$1"
+  case $TOOL in
+    zenity)  zenity --error --no-markup --title "$TITLE" --text "$1" 2>/dev/null ;;
+    kdialog) kdialog --title "$TITLE" --error "$1" 2>/dev/null ;;
+    yad)     yad --title "$TITLE" --image=dialog-error --text "$1" --button=OK:0 2>/dev/null ;;
+    *)       command -v notify-send > /dev/null 2>&1 && notify-send "$TITLE" "$1" ;;
+  esac
+}
+
+d_info() {
+  case $TOOL in
+    zenity)  zenity --info --no-markup --title "$TITLE" --text "$1" 2>/dev/null ;;
+    kdialog) kdialog --title "$TITLE" --msgbox "$1" 2>/dev/null ;;
+    yad)     yad --title "$TITLE" --image=dialog-information --text "$1" --button=OK:0 2>/dev/null ;;
+    *)       printf '%s\n' "$1" ;;
+  esac
+}
+
+# d_menu TEXT ROWS-FILE: rows are "key<TAB>label"; prints the chosen key
+d_menu() {
+  text=$1; rows=$2
+  set --
+  while IFS="$TAB" read -r k l; do set -- "$@" "$k" "$l"; done < "$rows"
+  case $TOOL in
+    zenity)  zenity --list --title "$TITLE" --text "$text" --column Key --column "$TITLE" --hide-column=1 \
+               --print-column=1 --hide-header --width=640 --height=560 "$@" 2>/dev/null ;;
+    kdialog) kdialog --title "$TITLE" --menu "$text" "$@" 2>/dev/null ;;
+    yad)     yad --list --title "$TITLE" --text "$text" --column=Key:HD --column="$TITLE" --print-column=1 \
+               --separator= --no-headers --width=640 --height=560 "$@" 2>/dev/null ;;
+  esac
+}
+
+# d_checklist TEXT ROWS-FILE: prints the chosen keys, one per line
+d_checklist() {
+  text=$1; rows=$2
+  set --
+  case $TOOL in
+    zenity)
+      while IFS="$TAB" read -r k l; do set -- "$@" FALSE "$k" "$l"; done < "$rows"
+      zenity --list --checklist --title "$TITLE" --text "$text" --column Remove --column Key --column Entry \
+        --hide-column=2 --print-column=2 --separator="$NL" --width=640 --height=420 "$@" 2>/dev/null ;;
+    kdialog)
+      while IFS="$TAB" read -r k l; do set -- "$@" "$k" "$l" off; done < "$rows"
+      kdialog --title "$TITLE" --separate-output --checklist "$text" "$@" 2>/dev/null ;;
+    yad)
+      while IFS="$TAB" read -r k l; do set -- "$@" FALSE "$k" "$l"; done < "$rows"
+      yad --list --checklist --title "$TITLE" --text "$text" --column=Remove:CHK --column=Key:HD --column=Entry \
+        --print-column=2 --separator= --width=640 --height=420 "$@" 2>/dev/null ;;
+  esac
+}
+
+d_entry() {
+  case $TOOL in
+    zenity)  zenity --entry --title "$TITLE" --text "$1" 2>/dev/null ;;
+    kdialog) kdialog --title "$TITLE" --inputbox "$1" 2>/dev/null ;;
+    yad)     yad --entry --title "$TITLE" --text "$1" 2>/dev/null ;;
+  esac
+}
+
+d_file() {
+  case $TOOL in
+    zenity)  zenity --file-selection --title "$1" 2>/dev/null ;;
+    kdialog) kdialog --title "$1" --getopenfilename "$HOME" 2>/dev/null ;;
+    yad)     yad --file --title "$1" 2>/dev/null ;;
+  esac
+}
+
+# ------------------------------------------------------------------ .desktop files
+
+# The applications: one "path<TAB>Name" line per visible application, sorted by
+# name. Directories in XDG order; the first file of a desktop file id wins.
+list_apps() {
+  : > "$TMP/files"
+  dirs="$DATA_HOME:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  IFS=:
+  for d in $dirs; do
+    [ -d "$d/applications" ] || continue
+    find "$d/applications" -name '*.desktop' 2>/dev/null | while IFS= read -r f; do
+      id=$(printf '%s' "${f#"$d/applications/"}" | tr / -)
+      printf '%s\t%s\n' "$id" "$f"
+    done >> "$TMP/files"
+  done
+  unset IFS
+  awk -F "$TAB" '!seen[$1]++ { print $2 }' "$TMP/files" > "$TMP/paths"
+  awk -v mark="$MARK" '
+    function value(l) { sub(/^[^=]*=[ \t]*/, "", l); return l }
+    {
+      path = $0; grp = ""; name = ""; type = ""; nd = ""; hidden = ""; exec = ""; ours = ""
+      while ((getline line < path) > 0) {
+        if (line ~ /^\[/) { grp = line; continue }
+        if (grp != "[Desktop Entry]") continue
+        if (line ~ /^Name[ \t]*=/) name = value(line)
+        else if (line ~ /^Type[ \t]*=/) type = value(line)
+        else if (line ~ /^NoDisplay[ \t]*=/) nd = value(line)
+        else if (line ~ /^Hidden[ \t]*=/) hidden = value(line)
+        else if (line ~ /^Exec[ \t]*=/) exec = value(line)
+        else if (index(line, mark "=") == 1) ours = "yes"
+      }
+      close(path)
+      if (type == "Application" && nd != "true" && hidden != "true" && exec != "" && name != "" &&
+          ours == "" && exec !~ /sqlite3mc-run/)
+        print path "\t" name
+    }' "$TMP/paths" | sort -t "$TAB" -k2,2f
+}
+
+# entry_key FILE KEY: value of KEY in the [Desktop Entry] group
+entry_key() {
+  awk -v key="$2" '
+    /^\[/ { grp = $0; next }
+    grp == "[Desktop Entry]" && index($0, key "=") == 1 { sub(/^[^=]*=/, ""); print; exit }
+    grp == "[Desktop Entry]" && $0 ~ ("^" key "[ \t]+=") { sub(/^[^=]*=[ \t]*/, ""); print; exit }' "$1"
+}
+
+# exec_args EXEC NAME ICON FILE: the arguments of an Exec value, one per line,
+# following the Desktop Entry Specification: the string escapes (\s \n \t \r \\),
+# then quoting ("..." with \" \` \$ \\), then the field codes. File and URL codes
+# (%f %F %u %U and the deprecated ones) are dropped: no files are passed;
+# %i becomes --icon ICON, %c the name, %k the file, %% a percent sign.
+exec_args() {
+  printf '%s\n' "$1" | awk -v name="$2" -v icon="$3" -v file="$4" '
+    function emit(t) {
+      if (t ~ /^%[fFuUdDnNvm]$/) return
+      if (t == "%i") { if (icon != "") { print "--icon"; print icon }; return }
+      if (t == "%c") { print name; return }
+      if (t == "%k") { print file; return }
+      out = ""
+      for (j = 1; j <= length(t); j++) {
+        c = substr(t, j, 1)
+        if (c == "%") { n = substr(t, j + 1, 1); j++; if (n == "%") out = out "%"; continue }
+        out = out c
+      }
+      print out
+    }
+    {
+      # 1. string escapes
+      s = ""; l = $0
+      for (i = 1; i <= length(l); i++) {
+        c = substr(l, i, 1)
+        if (c == "\\" && i < length(l)) {
+          n = substr(l, ++i, 1)
+          if (n == "s") s = s " "; else if (n == "n") s = s "\n"; else if (n == "t") s = s "\t"
+          else if (n == "r") s = s "\r"; else if (n == "\\") s = s "\\"; else s = s "\\" n
+        } else s = s c
+      }
+      # 2. quoting
+      tok = ""; have = 0; q = 0
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (q) {
+          if (c == "\\" && index("\"`$\\", substr(s, i + 1, 1)) > 0) { tok = tok substr(s, ++i, 1) }
+          else if (c == "\"") q = 0
+          else tok = tok c
+        } else if (c == " " || c == "\t") {
+          if (have) emit(tok); tok = ""; have = 0
+        } else if (c == "\"") { q = 1; have = 1 }
+        else { tok = tok c; have = 1 }
+      }
+      if (have) emit(tok)
+    }'
+}
+
+# Quote an argument for an Exec value (spec: reserved characters need double
+# quotes; inside them \ " ` $ are escaped; then \ is doubled as string escape)
+exec_quote() {
+  case $1 in
+    *[[:space:]\"\'\\\>\<~\|\&\;\$\*\?\#\(\)\`]*)
+      printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g')" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# run_entry FILE: run the application of a .desktop file with encryption
+run_entry() {
+  f=$1
+  ex=$(entry_key "$f" Exec)
+  [ -n "$ex" ] || { d_error "$f has no Exec line: not an application."; return 1; }
+  exec_args "$ex" "$(entry_key "$f" Name)" "$(entry_key "$f" Icon)" "$f" > "$TMP/args"
+  set --
+  while IFS= read -r a; do set -- "$@" "$a"; done < "$TMP/args"
+  [ $# -gt 0 ] || { d_error "Can't read the Exec line of $f."; return 1; }
+  wd=$(entry_key "$f" Path)
+  if [ -n "$wd" ]; then cd "$wd" 2>/dev/null || { d_error "The working directory $wd of $f does not exist."; return 1; }; fi
+  # Background: the chooser is done, the application runs on its own
+  "$RUN" -- "$@" < /dev/null > /dev/null 2>&1 &
+}
+
+run_program() {
+  [ -x "$1" ] && [ -f "$1" ] || { d_error "$1 is not an executable program."; return 1; }
+  "$RUN" -- "$1" < /dev/null > /dev/null 2>&1 &
+}
+
+desktop_dir() {
+  d=$(xdg-user-dir DESKTOP 2>/dev/null)
+  [ -n "$d" ] && [ "$d" != "$HOME" ] || d=$HOME/Desktop
+  printf '%s' "$d"
+}
+
+# make_entry SOURCE.desktop|PROGRAM TARGET-FILE: write a menu entry that runs it with encryption
+make_entry() {
+  src=$1; out=$2
+  mkdir -p "$(dirname "$out")" || return 1
+  runq=$(exec_quote "$RUN")
+  if [ "${src%.desktop}" != "$src" ]; then
+    # Copy the user-visible keys of [Desktop Entry]; Name gets " (encrypted)", Exec
+    # is prefixed with sqlite3mc-run (its field codes stay valid). DBusActivatable
+    # and Actions are left out: they would start the program without the wrapper.
+    awk -v run="$runq" -v mark="$MARK" -v src="$src" '
+      BEGIN { print "[Desktop Entry]" }
+      /^\[/ { grp = $0; next }
+      grp != "[Desktop Entry]" { next }
+      {
+        key = $0; sub(/[ \t]*=.*/, "", key); base = key; sub(/\[.*/, "", base)
+        val = $0; sub(/^[^=]*=[ \t]*/, "", val)
+      }
+      base == "Name" { print key "=" val " (encrypted)"; next }
+      base == "Exec" { print "Exec=" run " " val; next }
+      base ~ /^(Type|Version|GenericName|Comment|Icon|Categories|MimeType|Keywords|StartupNotify|StartupWMClass|Terminal|Path|TryExec)$/ { print; next }
+      END { print mark "=true"; print "X-SQLite3MC-Run-Original=" src }' "$src" > "$out.tmp" || return 1
+  else
+    { printf '[Desktop Entry]\nType=Application\nName=%s (encrypted)\n' "$(basename "$src")"
+      printf 'Exec=%s %s\nIcon=sqlite3mc-run\nTerminal=false\n' "$runq" "$(exec_quote "$src")"
+      printf '%s=true\nX-SQLite3MC-Run-Original=%s\n' "$MARK" "$src"; } > "$out.tmp" || return 1
+  fi
+  mv "$out.tmp" "$out" && chmod 755 "$out"
+}
+
+create_launchers() { # create_launchers SOURCE desktop-too(0|1)
+  src=$1; base=$(basename "$src"); base=${base%.desktop}
+  out=$APPS_DIR/$base-encrypted.desktop
+  make_entry "$src" "$out" || { d_error "Could not write $out."; return 1; }
+  command -v update-desktop-database > /dev/null 2>&1 && update-desktop-database "$APPS_DIR" 2>/dev/null
+  msg="Created the menu entry $out."
+  if [ "$2" = 1 ]; then
+    dd=$(desktop_dir)
+    mkdir -p "$dd" && cp "$out" "$dd/" && chmod 755 "$dd/$(basename "$out")" &&
+      msg="$msg${NL}Created the desktop launcher $dd/$(basename "$out")."
+    # GNOME only starts launchers marked as trusted
+    command -v gio > /dev/null 2>&1 && gio set "$dd/$(basename "$out")" metadata::trusted true 2>/dev/null
+  fi
+  d_info "$msg"
+}
+
+# ------------------------------------------------------------------ file manager integration
+
+NAUTILUS_SCRIPT="$DATA_HOME/nautilus/scripts/Run with encryption"
+NEMO_SCRIPT="$DATA_HOME/nemo/scripts/Run with encryption"
+SERVICEMENU=$DATA_HOME/kio/servicemenus/sqlite3mc-run.desktop
+
+fm_installed() { [ -e "$NAUTILUS_SCRIPT" ] || [ -e "$SERVICEMENU" ]; }
+
+fm_install() {
+  self=$(exec_quote "$here/$me")
+  for s in "$NAUTILUS_SCRIPT" "$NEMO_SCRIPT"; do
+    mkdir -p "$(dirname "$s")" &&
+    printf '#!/bin/sh\n# %s: added by %s\nexec "%s" "$@"\n' "$MARK" "$me" "$here/$me" > "$s" && chmod 755 "$s"
+  done
+  mkdir -p "$(dirname "$SERVICEMENU")" && cat > "$SERVICEMENU" <<EOF
+[Desktop Entry]
+Type=Service
+MimeType=application/x-executable;application/x-pie-executable;application/x-sharedlib;application/x-shellscript;application/x-desktop;
+Actions=sqlite3mcRun;
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+$MARK=true
+
+[Desktop Action sqlite3mcRun]
+Name=Run with encryption
+Icon=sqlite3mc-run
+Exec=$self %F
+EOF
+  chmod 755 "$SERVICEMENU"
+  d_info "Added \"Run with encryption\" to the context menu of Files/Nautilus and Nemo (Scripts) and of Dolphin."
+}
+
+fm_remove() {
+  rm -f "$NAUTILUS_SCRIPT" "$NEMO_SCRIPT" "$SERVICEMENU"
+  d_info "Removed \"Run with encryption\" from the file managers."
+}
+
+# ------------------------------------------------------------------ the window
+
+remove_launchers() {
+  : > "$TMP/ours"
+  for f in "$APPS_DIR"/*.desktop "$(desktop_dir)"/*.desktop; do
+    [ -f "$f" ] && grep -q "^$MARK=true" "$f" && printf '%s\t%s\n' "$f" "$(entry_key "$f" Name) - $f" >> "$TMP/ours"
+  done
+  [ -s "$TMP/ours" ] || { d_info "There are no entries created by $me."; return; }
+  d_checklist "Select the entries to remove:" "$TMP/ours" > "$TMP/remove" || return
+  n=0
+  while IFS= read -r f; do
+    f=${f#\"}; f=${f%\"}
+    [ -n "$f" ] && grep -q "^$MARK=true" "$f" 2>/dev/null && rm -f "$f" && n=$((n + 1))
+  done < "$TMP/remove"
+  d_info "Removed $n entries."
+}
+
+# What to do with the chosen program (a .desktop file or an executable)
+actions() {
+  src=$1
+  { printf 'run\tRun it now with encryption\n'
+    printf 'menu\tCreate a menu entry that always runs it with encryption\n'
+    printf 'both\tCreate a menu entry and a desktop launcher\n'; } > "$TMP/actions"
+  label=$src
+  [ "${src%.desktop}" != "$src" ] && label=$(entry_key "$src" Name)
+  a=$(d_menu "$label:" "$TMP/actions") || return 1
+  case $a in
+    run)  if [ "${src%.desktop}" != "$src" ]; then run_entry "$src"; else run_program "$src"; fi ;;
+    menu) create_launchers "$src" 0 ;;
+    both) create_launchers "$src" 1 ;;
+  esac
+}
+
+chooser() {
+  list_apps > "$TMP/apps"
+  filter=
+  while :; do
+    { printf ':other\tAnother program (choose a file)...\n'
+      printf ':filter\tFilter the list%s...\n' "${filter:+ (now: $filter)}"
+      printf ':remove\tRemove entries created earlier...\n'
+      if fm_installed; then printf ':fmoff\tRemove "Run with encryption" from the file managers\n'
+      else printf ':fmon\tAdd "Run with encryption" to the context menu of the file managers\n'; fi
+      if [ -n "$filter" ]; then grep -i -F -- "$filter" "$TMP/apps"; else cat "$TMP/apps"; fi
+    } | awk -F "$TAB" -v OFS="$TAB" '{ print $1, $2 }' > "$TMP/rows"
+    choice=$(d_menu "Choose a program to run with encryption. Its SQLite databases are unlocked with your password, and unencrypted ones can be encrypted on their first change." "$TMP/rows") || exit 0
+    case $choice in
+      '') exit 0 ;;
+      :filter) filter=$(d_entry "Show only programs whose name contains:") ;;
+      :remove) remove_launchers ;;
+      :fmon)   fm_install ;;
+      :fmoff)  fm_remove ;;
+      :other)  p=$(d_file "Choose a program") && [ -n "$p" ] && { actions "$p"; exit 0; } ;;
+      *)       actions "$choice" && exit 0 ;;
+    esac
+  done
+}
+
+# ------------------------------------------------------------------ main
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  --list-apps) list_apps; exit 0 ;;
+  --version) echo "$me $VERSION"; exit 0 ;;
+esac
+if [ -z "$RUN" ] || [ ! -x "$RUN" ]; then
+  d_error "sqlite3mc-run was not found next to $me or in PATH."
+  exit 127
+fi
+if [ -z "$TOOL" ] && [ $# = 0 ]; then
+  d_error "No dialog program found (zenity, kdialog or yad), or no display. Install one of them, or use sqlite3mc-run in a terminal."
+  exit 1
+fi
+if [ $# = 0 ]; then
+  chooser
+  exit 0
+fi
+status=0
+for f in "$@"; do
+  if [ "${f%.desktop}" != "$f" ] && [ -f "$f" ]; then run_entry "$f" || status=1
+  elif [ -f "$f" ] && [ -x "$f" ]; then run_program "$f" || status=1
+  else d_error "$f is not a program or a .desktop file."; status=1
+  fi
+done
+exit $status

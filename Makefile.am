@@ -96,6 +96,7 @@ noinst_HEADERS = \
     src/cipher_wxaes256.c \
     src/codec_algos.c \
     src/codecext.c \
+    src/codechooks.c \
     src/crypto_backend.h \
     src/crypto_external.c \
     src/crypto_gcrypt.c \
@@ -185,7 +186,7 @@ sqlite3shell_LDFLAGS += -no-install
 endif
 
 # Tests for the cryptographic primitives (not installed, built like the shell).
-check_PROGRAMS = cryptotest tempfiletest oomtest rekeytest threadtest aestest crashtest vfsstacktest zeropagetest pagerhooktest
+check_PROGRAMS = cryptotest tempfiletest oomtest rekeytest threadtest aestest crashtest vfsstacktest zeropagetest pagerhooktest hooktest
 cryptotest_SOURCES = test/cryptotest.c
 cryptotest_CFLAGS = $(sqlite3shell_CFLAGS)
 cryptotest_LDADD = $(sqlite3shell_LDADD)
@@ -226,3 +227,7 @@ pagerhooktest_SOURCES = test/pagerhooktest.c
 pagerhooktest_CFLAGS = $(sqlite3shell_CFLAGS)
 pagerhooktest_LDADD = $(sqlite3shell_LDADD)
 pagerhooktest_LDFLAGS = $(sqlite3shell_LDFLAGS)
+hooktest_SOURCES = test/hooktest.c
+hooktest_CFLAGS = $(sqlite3shell_CFLAGS)
+hooktest_LDADD = $(sqlite3shell_LDADD)
+hooktest_LDFLAGS = $(sqlite3shell_LDFLAGS)

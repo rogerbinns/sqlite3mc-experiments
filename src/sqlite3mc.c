@@ -329,6 +329,11 @@ mcRegisterCodecExtensions(sqlite3* db, char** pzErrMsg, const sqlite3_api_routin
 #include "sqlite3mc_pager.c"
 
 /*
+** Hooks for transparent encryption (key hook, plaintext write hook)
+*/
+#include "codechooks.c"
+
+/*
 ** Functions for securing allocated memory
 */
 #include "memory_secure.c"

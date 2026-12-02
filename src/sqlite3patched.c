@@ -94296,6 +94296,13 @@ SQLITE_API int sqlite3_step(sqlite3_stmt *pStmt){
   }
   db = v->db;
   sqlite3_mutex_enter(db->mutex);
+  /* sqlite3mc: plaintext write hook, which may encrypt the database before the
+  ** statement writes to it (codechooks.c); an error ends the step here */
+  if( (rc = sqlite3mcBeforeStep(pStmt))!=SQLITE_OK ){
+    rc = sqlite3ApiExit(db, rc);
+    sqlite3_mutex_leave(db->mutex);
+    return rc;
+  }
   while( (rc = sqlite3Step(v))==SQLITE_SCHEMA
          && cnt++ < SQLITE_MAX_SCHEMA_RETRY ){
     int savedPc = v->pc;

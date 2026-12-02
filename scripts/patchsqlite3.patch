@@ -300,7 +300,21 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( pSrcDb==pDestDb ){
      sqlite3ErrorWithMsg(
          pDestDb, SQLITE_ERROR, "source and destination must be distinct"
-@@ -107873,6 +107937,7 @@
+@@ -94232,6 +94296,13 @@
+   }
+   db = v->db;
+   sqlite3_mutex_enter(db->mutex);
++  /* sqlite3mc: plaintext write hook, which may encrypt the database before the
++  ** statement writes to it (codechooks.c); an error ends the step here */
++  if( (rc = sqlite3mcBeforeStep(pStmt))!=SQLITE_OK ){
++    rc = sqlite3ApiExit(db, rc);
++    sqlite3_mutex_leave(db->mutex);
++    return rc;
++  }
+   while( (rc = sqlite3Step(v))==SQLITE_SCHEMA
+          && cnt++ < SQLITE_MAX_SCHEMA_RETRY ){
+     int savedPc = v->pc;
+@@ -107873,6 +107944,7 @@
    );
    if( rc==SQLITE_OK ){
      i64 max = SQLITE_MAX_MMAP_SIZE;
@@ -308,7 +322,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      sqlite3OsFileControlHint(*ppFd, SQLITE_FCNTL_MMAP_SIZE, (void*)&max);
      if( nExtend>0 ){
        vdbeSorterExtendFile(db, *ppFd, nExtend);
-@@ -109866,6 +109931,7 @@
+@@ -109866,6 +109938,7 @@
    int flags;                      /* xOpen flags */
    sqlite3_vfs *pVfs;              /* The "real" underlying VFS */
    const char *zJournal;           /* Name of the journal file */
@@ -316,7 +330,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  };
  
  /*
-@@ -109939,6 +110005,7 @@
+@@ -109939,6 +110012,7 @@
    memset(p, 0, sizeof(MemJournal));
    rc = sqlite3OsOpen(copy.pVfs, copy.zJournal, pReal, copy.flags, 0);
    if( rc==SQLITE_OK ){
@@ -324,7 +338,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      int nChunk = copy.nChunkSize;
      i64 iOff = 0;
      FileChunk *pIter;
-@@ -126102,6 +126169,11 @@
+@@ -126102,6 +126176,11 @@
    if( rc==SQLITE_OK && pNew->zDbSName==0 ){
      rc = SQLITE_NOMEM_BKPT;
    }
@@ -336,7 +350,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    sqlite3_free_filename( zPath );
  
    /* If the file was opened successfully, read the schema for the new database.
-@@ -145808,7 +145880,7 @@
+@@ -145808,7 +145887,7 @@
    aFcntl[2] = zRight;
    aFcntl[3] = 0;
    db->busyHandler.nBusy = 0;
@@ -345,7 +359,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( rc==SQLITE_OK ){
      sqlite3VdbeSetNumCols(v, 1);
      sqlite3VdbeSetColName(v, 0, COLNAME_NAME, aFcntl[0], SQLITE_TRANSIENT);
-@@ -162403,6 +162475,15 @@
+@@ -162403,6 +162482,15 @@
    assert( strcmp(pDb->zDbSName,zDbVacuum)==0 );
    pTemp = pDb->pBt;
    nRes = sqlite3BtreeGetRequestedReserve(pMain);
@@ -361,7 +375,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( pOut ){
      sqlite3_file *id = sqlite3PagerFile(sqlite3BtreePager(pTemp));
      i64 sz = 0;
-@@ -188434,6 +188515,7 @@
+@@ -188434,6 +188522,7 @@
  #ifdef SQLITE_EXTRA_AUTOEXT
    SQLITE_EXTRA_AUTOEXT,
  #endif
@@ -369,7 +383,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  };
  
  #ifndef SQLITE_AMALGAMATION
-@@ -188648,10 +188730,17 @@
+@@ -188648,10 +188737,17 @@
      if( rc==SQLITE_OK ){
        sqlite3PCacheBufferSetup( sqlite3GlobalConfig.pPage,
            sqlite3GlobalConfig.szPage, sqlite3GlobalConfig.nPage);
@@ -387,7 +401,7 @@ To change an edit, or to bring the patch to a new SQLite version:
        }
  #endif
      }
-@@ -188750,6 +188839,8 @@
+@@ -188750,6 +188846,8 @@
      void SQLITE_EXTRA_SHUTDOWN(void);
      SQLITE_EXTRA_SHUTDOWN();
  #endif
@@ -396,7 +410,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      sqlite3_os_end();
      sqlite3_reset_auto_extension();
      sqlite3GlobalConfig.isInit = 0;
-@@ -191699,6 +191790,13 @@
+@@ -191699,6 +191797,13 @@
      flags &= ~SQLITE_OPEN_URI;
    }
  
@@ -410,7 +424,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    *ppVfs = sqlite3_vfs_find(zVfs);
    if( *ppVfs==0 ){
      *pzErrMsg = sqlite3_mprintf("no such vfs: %s", zVfs);
-@@ -192093,6 +192191,11 @@
+@@ -192093,6 +192198,11 @@
      sqlite3GlobalConfig.xSqllog(pArg, db, zFilename, 0);
    }
  #endif

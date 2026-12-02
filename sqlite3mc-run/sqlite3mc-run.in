@@ -1,0 +1,284 @@
+#!/bin/sh
+# sqlite3mc-run - run a program with SQLite3 Multiple Ciphers instead of the
+# system SQLite library, asking for passwords of encrypted databases and
+# offering to encrypt plaintext databases on their first write.
+#
+# Linux, the BSDs and macOS. See sqlite3mc-run(1) and docs/auto-encrypt-wrapper.md.
+# License: MIT
+
+VERSION="@VERSION@"
+LIBDIR="@LIBDIR@"
+
+me=sqlite3mc-run
+
+usage() {
+  cat <<EOF
+Usage: $me [options] [--] program [arguments...]
+
+Runs program with the SQLite3 Multiple Ciphers library in place of the system
+SQLite library. When the program opens an encrypted database, you are asked
+for the password (once per file and process); the cipher is detected. When
+it first writes to an unencrypted database, you are asked whether to encrypt
+it with a new password.
+
+Options:
+  --ui=auto|tty|gui|askpass|none   how to ask (default auto: askpass program,
+                                   terminal, then GUI dialog)
+  --gui=PROGRAM                    GUI helper: zenity, kdialog, pinentry-*, osascript
+  --askpass=PROGRAM                program that prints the password (like SSH_ASKPASS)
+  --encrypt=ask|always|never       plaintext databases: ask (default), always
+                                   encrypt (writes fail if that is impossible),
+                                   never encrypt
+  --cipher=SPEC                    cipher for new encryption, e.g. chacha20,
+                                   aegis, sqlcipher:legacy=4 (default: chacha20)
+  --try=SPEC[;SPEC...]             cipher formats to try first when opening
+  --exclude=DIR[:DIR...]           never encrypt below these directories
+                                   (replaces the default list of system directories)
+  --include=DIR[:DIR...]           encrypt only below these directories
+  --backup                         keep a plaintext copy <db>.sqlite3mc-backup
+                                   before encrypting (data safety over secrecy)
+  --no-children                    programs started by program use the system SQLite
+  --sourceid-compat                report the source id of the system library from
+                                   sqlite3_sourceid() (automatic for the sqlite3 shell,
+                                   which refuses to run with another SQLite version)
+  --tries=N                        password attempts per database (default 3)
+  -v, --verbose                    report what happens on standard error
+  --check                          only report whether program can be wrapped
+  -h, --help                       this help
+  --version                        version
+
+Environment variables with the same meaning: SQLITE3MC_RUN_UI, SQLITE3MC_RUN_GUI,
+SQLITE3MC_ASKPASS, SQLITE3MC_RUN_ENCRYPT, SQLITE3MC_RUN_CIPHER, SQLITE3MC_RUN_TRY,
+SQLITE3MC_RUN_EXCLUDE, SQLITE3MC_RUN_INCLUDE, SQLITE3MC_RUN_BACKUP,
+SQLITE3MC_RUN_CHILDREN, SQLITE3MC_RUN_TRIES, SQLITE3MC_RUN_VERBOSE,
+SQLITE3MC_RUN_DECISIONS (file of "never encrypt" decisions).
+
+Without a terminal (started from a menu entry, a file manager or the Dock)
+errors and warnings are shown in dialogs and logged to
+\$XDG_STATE_HOME/sqlite3mc-run/messages.log (SQLITE3MC_RUN_GUI_ERRORS=0|1
+overrides the detection). To choose a program in a window and create menu
+entries or desktop launchers, use sqlite3mc-run-gui ("Run with encryption").
+EOF
+}
+
+# Started without a terminal (from a .desktop file, a file manager, the Dock):
+# standard error goes nowhere, so problems are shown in dialogs and logged.
+# SQLITE3MC_RUN_GUI_ERRORS=0 or 1 overrides the detection; the library reads it too.
+if [ -z "${SQLITE3MC_RUN_GUI_ERRORS:-}" ]; then
+  if [ -t 0 ] || [ -t 2 ]; then SQLITE3MC_RUN_GUI_ERRORS=0; else SQLITE3MC_RUN_GUI_ERRORS=1; fi
+fi
+export SQLITE3MC_RUN_GUI_ERRORS
+gui_msgs=
+
+log_message() {
+  d=${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/sqlite3mc-run
+  mkdir -p "$d" 2>/dev/null && printf '%s %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$me" "$1" >> "$d/messages.log"
+}
+
+# gui_dialog error|warning|question TEXT: show TEXT; for a question ("Run anyway?")
+# the status is 0 for yes. Without any dialog program the text is only logged
+# (and a notification sent, if possible), and a question counts as yes.
+gui_dialog() {
+  kind=$1; text=$2
+  log_message "$text"
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ "$kind" = question ]; then
+      osascript -e 'on run argv' -e 'display dialog (item 1 of argv) with title "sqlite3mc-run" buttons {"Cancel", "Run anyway"} default button "Cancel" with icon caution' -e 'end run' "$text" > /dev/null 2>&1
+      return $?
+    fi
+    osascript -e 'on run argv' -e 'display alert "sqlite3mc-run" message (item 1 of argv) as critical' -e 'end run' "$text" > /dev/null 2>&1
+    return 0
+  fi
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if command -v zenity > /dev/null 2>&1; then
+      case $kind in
+        question) zenity --question --no-markup --title sqlite3mc-run --text "$text" --ok-label "Run anyway" --cancel-label Cancel 2>/dev/null; return $? ;;
+        *)        zenity "--$kind" --no-markup --title sqlite3mc-run --text "$text" 2>/dev/null; return 0 ;;
+      esac
+    elif command -v kdialog > /dev/null 2>&1; then
+      case $kind in
+        question) kdialog --title sqlite3mc-run --continue-label "Run anyway" --warningcontinuecancel "$text" 2>/dev/null; return $? ;;
+        error)    kdialog --title sqlite3mc-run --error "$text" 2>/dev/null; return 0 ;;
+        *)        kdialog --title sqlite3mc-run --sorry "$text" 2>/dev/null; return 0 ;;
+      esac
+    elif command -v yad > /dev/null 2>&1; then
+      case $kind in
+        question) yad --title sqlite3mc-run --image=dialog-warning --text "$text" --button=Cancel:1 "--button=Run anyway:0" 2>/dev/null; return $? ;;
+        *)        yad --title sqlite3mc-run --image="dialog-$kind" --text "$text" --button=OK:0 2>/dev/null; return 0 ;;
+      esac
+    fi
+  fi
+  command -v notify-send > /dev/null 2>&1 && notify-send sqlite3mc-run "$text" 2>/dev/null
+  return 0
+}
+
+warn() {
+  printf '%s: %s\n' "$me" "$*" >&2
+  gui_msgs="$gui_msgs$*
+"
+}
+# die STATUS MESSAGE: also in a dialog when there is no terminal
+die() {
+  st=$1; shift
+  warn "$*"
+  [ "$SQLITE3MC_RUN_GUI_ERRORS" = 1 ] && gui_dialog error "$*"
+  exit "$st"
+}
+
+check_only=0
+sourceid_compat=0
+verbose=${SQLITE3MC_RUN_VERBOSE:-0}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ui=*)        SQLITE3MC_RUN_UI=${1#*=}; export SQLITE3MC_RUN_UI ;;
+    --gui=*)       SQLITE3MC_RUN_GUI=${1#*=}; export SQLITE3MC_RUN_GUI ;;
+    --askpass=*)   SQLITE3MC_ASKPASS=${1#*=}; export SQLITE3MC_ASKPASS ;;
+    --encrypt=*)   SQLITE3MC_RUN_ENCRYPT=${1#*=}; export SQLITE3MC_RUN_ENCRYPT ;;
+    --cipher=*)    SQLITE3MC_RUN_CIPHER=${1#*=}; export SQLITE3MC_RUN_CIPHER ;;
+    --try=*)       SQLITE3MC_RUN_TRY=${1#*=}; export SQLITE3MC_RUN_TRY ;;
+    --exclude=*)   SQLITE3MC_RUN_EXCLUDE=${1#*=}; export SQLITE3MC_RUN_EXCLUDE ;;
+    --include=*)   SQLITE3MC_RUN_INCLUDE=${1#*=}; export SQLITE3MC_RUN_INCLUDE ;;
+    --tries=*)     SQLITE3MC_RUN_TRIES=${1#*=}; export SQLITE3MC_RUN_TRIES ;;
+    --backup)      SQLITE3MC_RUN_BACKUP=1; export SQLITE3MC_RUN_BACKUP ;;
+    --no-children) SQLITE3MC_RUN_CHILDREN=0; export SQLITE3MC_RUN_CHILDREN ;;
+    --sourceid-compat) sourceid_compat=1 ;;
+    -v|--verbose)  verbose=1 ;;
+    --check)       check_only=1 ;;
+    -h|--help)     usage; exit 0 ;;
+    --version)     echo "$me $VERSION"; exit 0 ;;
+    --)            shift; break ;;
+    -*)            usage >&2; die 2 "unknown option $1" ;;
+    *)             break ;;
+  esac
+  shift
+done
+[ $# -gt 0 ] || { usage >&2; die 2 "no program given (to choose one in a window, use sqlite3mc-run-gui)"; }
+
+# Where the drop-in library is: installed location, or next to this script (build tree)
+os=$(uname -s)
+case "$os" in
+  Darwin) libname=libsqlite3.dylib ;;
+  *)      libname=libsqlite3.so.0 ;;
+esac
+here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+lib=
+for d in "$SQLITE3MC_RUN_LIBDIR" "$LIBDIR" "$here" "$here/../lib/sqlite3mc-run"; do
+  case "$d" in ''|@*) continue ;; esac
+  if [ -f "$d/$libname" ]; then lib=$(cd "$d" && pwd)/$libname; break; fi
+done
+[ -n "$lib" ] || die 127 "can't find $libname (set SQLITE3MC_RUN_LIBDIR)"
+
+# The program and, for scripts, their interpreter
+prog=$(command -v "$1" 2>/dev/null)
+[ -n "$prog" ] || die 127 "$1: command not found"
+
+# check_binary FILE: warn about what prevents the drop-in library from being used
+problems=0
+check_binary() {
+  f=$1
+  [ -f "$f" ] || return 0
+  if [ -u "$f" ] || [ -g "$f" ]; then
+    warn "$f is setuid/setgid: the dynamic loader ignores the preload variables, nothing will be encrypted"
+    problems=1
+    return 0
+  fi
+  case "$os" in
+    Darwin)
+      case "$f" in
+        /usr/bin/*|/bin/*|/sbin/*|/usr/sbin/*|/usr/libexec/*|/System/*)
+          warn "$f is protected by System Integrity Protection: macOS removes DYLD_* variables, nothing will be encrypted"
+          warn "(use an unprotected copy, e.g. Homebrew's sqlite3 or python3)"
+          problems=1; return 0 ;;
+      esac
+      if command -v codesign >/dev/null 2>&1; then
+        flags=$(codesign -dv "$f" 2>&1 | sed -n 's/.*flags=\(0x[0-9a-f]*\)(\([^)]*\)).*/\2/p')
+        case "$flags" in
+          *runtime*)
+            if ! codesign -d --entitlements - "$f" 2>/dev/null | grep -q allow-dyld-environment-variables; then
+              warn "$f uses the hardened runtime: macOS removes DYLD_* variables, nothing will be encrypted"
+              problems=1; return 0
+            fi ;;
+        esac
+      fi
+      if command -v otool >/dev/null 2>&1 && otool -L "$f" 2>/dev/null | grep -q 'libsqlite3'; then
+        return 0
+      fi ;;
+    *)
+      if command -v ldd >/dev/null 2>&1 && ldd "$f" 2>/dev/null | grep -q 'libsqlite3\.so'; then
+        return 0
+      fi ;;
+  esac
+  # Not linked against libsqlite3: does it contain its own SQLite?
+  if LC_ALL=C grep -q -a -F 'SQLite format 3' "$f" 2>/dev/null; then
+    warn "$f contains its own copy of SQLite (statically linked); databases it opens with that copy are NOT encrypted"
+    problems=1
+  elif [ "$verbose" = 1 ] || [ $check_only = 1 ]; then
+    warn "$f does not link libsqlite3 itself; fine if it loads it at run time (Python, Perl, PHP, Ruby, Tcl modules do)"
+  fi
+}
+
+interp=
+if [ "$(head -c 2 "$prog" 2>/dev/null)" = "#!" ]; then
+  line=$(head -n 1 "$prog" | sed 's/^#![[:space:]]*//')
+  interp=${line%% *}
+  rest=${line#"$interp"}
+  if [ "$(basename "$interp")" = env ]; then
+    for w in $rest; do case "$w" in -*) ;; *) interp=$(command -v "$w" 2>/dev/null); break ;; esac; done
+  fi
+fi
+check_binary "$prog"
+[ -n "$interp" ] && check_binary "$interp"
+
+if [ $check_only = 1 ]; then
+  [ $problems = 0 ] && echo "$me: $prog can be run with $lib" || echo "$me: see the warnings above"
+  exit $problems
+fi
+
+# Without a terminal the warnings would go unseen: ask whether to run anyway
+if [ $problems = 1 ] && [ "$SQLITE3MC_RUN_GUI_ERRORS" = 1 ]; then
+  gui_dialog question "${gui_msgs}
+Run $(basename "$prog") anyway, without encryption for these databases?" || exit 1
+fi
+
+# The sqlite3 shell compares sqlite3_sourceid() with the version it was compiled for
+case "$(basename "$prog")" in sqlite3|sqlite3-*) sourceid_compat=1 ;; esac
+if [ $sourceid_compat = 1 ] && [ -z "$SQLITE3MC_RUN_SOURCEID" ]; then
+  syslib=
+  case "$os" in
+    Darwin) syslib=$(otool -L "$prog" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*libsqlite3[^ ]*\).*/\1/p' | head -n 1) ;;
+    *)      syslib=$(ldd "$prog" 2>/dev/null | sed -n 's/.*libsqlite3\.so[^ ]* => \([^ ]*\).*/\1/p' | head -n 1) ;;
+  esac
+  if [ -n "$syslib" ] && [ -f "$syslib" ]; then
+    SQLITE3MC_RUN_SOURCEID=$(LC_ALL=C grep -a -o -m 1 -E '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9a-f]{40,}' "$syslib" | head -n 1)
+    [ -n "$SQLITE3MC_RUN_SOURCEID" ] && export SQLITE3MC_RUN_SOURCEID
+    [ "$verbose" = 1 ] && warn "reporting the source id of $syslib ($SQLITE3MC_RUN_SOURCEID) for the shell's version check"
+  fi
+fi
+
+# Decisions ("never encrypt this file") are kept in the user's configuration directory
+if [ -z "$SQLITE3MC_RUN_DECISIONS" ] && [ -n "$HOME" ]; then
+  confdir=${XDG_CONFIG_HOME:-$HOME/.config}/sqlite3mc-run
+  mkdir -p "$confdir" 2>/dev/null && SQLITE3MC_RUN_DECISIONS=$confdir/decisions && export SQLITE3MC_RUN_DECISIONS
+fi
+
+SQLITE3MC_RUN=1
+SQLITE3MC_RUN_LIB=$lib
+SQLITE3MC_RUN_VERBOSE=$verbose
+export SQLITE3MC_RUN SQLITE3MC_RUN_LIB SQLITE3MC_RUN_VERBOSE
+
+case "$os" in
+  Darwin)
+    # DYLD_LIBRARY_PATH replaces libraries by their leaf name (libsqlite3.dylib,
+    # libsqlite3.0.dylib); DYLD_INSERT_LIBRARIES loads it first. Both are
+    # removed by macOS for SIP-protected and hardened-runtime programs.
+    DYLD_LIBRARY_PATH=$(dirname "$lib")${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}
+    DYLD_INSERT_LIBRARIES=$lib${DYLD_INSERT_LIBRARIES:+:$DYLD_INSERT_LIBRARIES}
+    export DYLD_LIBRARY_PATH DYLD_INSERT_LIBRARIES ;;
+  *)
+    # The preloaded library has the soname libsqlite3.so.0: the dynamic loader
+    # takes it for the program's libsqlite3.so.0 (also for dlopen by soname)
+    LD_PRELOAD=$lib${LD_PRELOAD:+:$LD_PRELOAD}
+    export LD_PRELOAD ;;
+esac
+
+exec "$@"

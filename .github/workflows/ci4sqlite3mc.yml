@@ -99,6 +99,11 @@ jobs:
         make pagerhooktest
         ./pagerhooktest
 
+    - name: Hook tests
+      run: |
+        make hooktest
+        ./hooktest
+
     - name: Tests with random values directly from the OS
       if: matrix.cc_compiler == 'gcc'
       run: |

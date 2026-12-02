@@ -114,6 +114,56 @@ SQLITE_API int sqlite3mc_config_cipher(sqlite3* db, const char* cipherName, cons
 SQLITE_API unsigned char* sqlite3mc_codec_data(sqlite3* db, const char* zDbName, const char* paramName);
 SQLITE_API const char* sqlite3mc_version();
 
+/*
+** Hooks for transparent encryption
+**
+** These process wide hooks let code that the application does not know about
+** supply keys and encrypt databases, for example a drop-in replacement of the
+** system SQLite library (see docs/auto-encrypt-wrapper.md). Install them before
+** the first database connection is opened, typically from SQLITE_EXTRA_INIT;
+** pass NULL to remove a hook. A hook is called with the connection mutex held,
+** in the thread that uses the connection. Error messages are returned in
+** *pzErrMsg, allocated with sqlite3_malloc (the caller frees them).
+**
+** Key hook: called when a database file is opened with sqlite3_open*() or
+** attached with ATTACH without KEY clause, and no key was given as URI
+** parameter (key, hexkey, textkey). It is not called for in-memory and
+** temporary databases, nor for a VFS without encryption support.
+** The hook may configure the cipher of the connection (sqlite3mc_config,
+** sqlite3mc_config_cipher) and set the key with sqlite3_key_v2(db, zSchema, ...).
+** It may open other connections (the key hook is then called for them as
+** well; protect against recursion).
+** Return values:
+**   SQLITE_OK        handled: the database was keyed, or is to be used without
+**                    encryption (ATTACH then does not fall back to the key of
+**                    the main database)
+**   SQLITE_NOTFOUND  not handled: go on as without hook (ATTACH uses the key
+**                    of the main database, if that is encrypted)
+**   other            the open or ATTACH fails with this error code
+**
+** Plaintext write hook: called by sqlite3_step() before a statement starts
+** that will write to a database file that is not encrypted (also for BEGIN
+** IMMEDIATE and BEGIN EXCLUSIVE), once per such schema. If flags contains
+** SQLITE3MC_HOOK_IDLE, no other statement of the connection is running and no
+** database of it has a transaction open, so the hook may call sqlite3_key_v2
+** or sqlite3_rekey_v2 for zSchema and execute other SQL on the connection
+** (a BEGIN that has not touched a database yet does not count as open
+** transaction). After a rekey the statement is prepared again automatically
+** (as after any schema change), unless it was prepared with the legacy
+** sqlite3_prepare(), which then returns SQLITE_SCHEMA.
+** Return SQLITE_OK to let the statement run, or an error code to make
+** sqlite3_step() fail with it without executing the statement.
+*/
+#define SQLITE3MC_HOOK_IDLE 0x01
+
+typedef int (*sqlite3mc_key_hook_fn)(void* pArg, sqlite3* db, const char* zSchema,
+                                     const char* zFilename, char** pzErrMsg);
+typedef int (*sqlite3mc_plaintext_write_hook_fn)(void* pArg, sqlite3* db, const char* zSchema,
+                                                 const char* zFilename, int flags, char** pzErrMsg);
+
+SQLITE_API int sqlite3mc_key_hook(sqlite3mc_key_hook_fn xHook, void* pArg);
+SQLITE_API int sqlite3mc_plaintext_write_hook(sqlite3mc_plaintext_write_hook_fn xHook, void* pArg);
+
 #ifdef SQLITE3MC_WXSQLITE3_COMPATIBLE
 SQLITE_API int wxsqlite3_config(sqlite3* db, const char* paramName, int newValue);
 SQLITE_API int wxsqlite3_config_cipher(sqlite3* db, const char* cipherName, const char* paramName, int newValue);

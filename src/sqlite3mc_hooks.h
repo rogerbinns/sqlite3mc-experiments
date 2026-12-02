@@ -96,6 +96,15 @@ SQLITE_PRIVATE int sqlite3mcIsBackupSupported(sqlite3*, const char*, sqlite3*, c
 SQLITE_PRIVATE void sqlite3mcCodecGetKey(sqlite3* db, int nDb, void** zKey, int* nKey);
 
 /*
+** Plaintext write hook (codechooks.c): sqlite3_step() calls
+** sqlite3mcBeforeStep() before it runs a statement. If the statement will
+** write to a database file without encryption and a hook is installed with
+** sqlite3mc_plaintext_write_hook(), the hook may encrypt that database first;
+** an error from it is returned by sqlite3_step() without running the statement.
+*/
+SQLITE_PRIVATE int sqlite3mcBeforeStep(sqlite3_stmt* pStmt);
+
+/*
 ** Library initialization and the built-in extensions of every connection.
 */
 SQLITE_PRIVATE void sqlite3mcInitMemoryMethods();

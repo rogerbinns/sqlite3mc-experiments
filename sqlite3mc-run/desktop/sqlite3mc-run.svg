@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- sqlite3mc-run icon: a database cylinder with a padlock. License: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <g fill="#3b6ea5" stroke="#1f3f63" stroke-width="3">
+    <path d="M14 26 v62 c0 9 20 16 44 16 s44-7 44-16 v-62"/>
+    <ellipse cx="58" cy="26" rx="44" ry="15" fill="#6c9bd2"/>
+    <path d="M14 47 c0 9 20 16 44 16 s44-7 44-16 M14 68 c0 9 20 16 44 16 s44-7 44-16" fill="none"/>
+  </g>
+  <g stroke="#7a5a00" stroke-width="3">
+    <path d="M84 78 v-12 a14 14 0 0 1 28 0 v12" fill="none" stroke-width="7" stroke="#8a8a8a"/>
+    <rect x="74" y="78" width="48" height="38" rx="5" fill="#f2c230"/>
+    <circle cx="98" cy="93" r="5" fill="#7a5a00" stroke="none"/>
+    <rect x="96" y="95" width="4" height="12" fill="#7a5a00" stroke="none"/>
+  </g>
+</svg>

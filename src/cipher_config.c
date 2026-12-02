@@ -2015,9 +2015,12 @@ sqlite3mcHandleAttachKey(sqlite3* db, const char* zName, const char* zPath, sqli
 
     case SQLITE_NULL:
       /* No key specified.  Use the key from URI filename, or if none,
+      ** the key supplied by the key hook, or if none,
       ** use the key from the main database. */
-      if (sqlite3mcCodecQueryParameters(db, zName, zPath, &rc) == 0)
+      if (sqlite3mcCodecQueryParameters(db, zName, zPath, &rc) == 0 &&
+          (rc = sqlite3mcCallKeyHook(db, zName, sqlite3_db_filename(db, zName))) == SQLITE_NOTFOUND)
       {
+        rc = SQLITE_OK;
         sqlite3mcCodecGetKey(db, 0, (void**) &zKey, &nKey);
         if (nKey)
         {
@@ -2031,6 +2034,11 @@ sqlite3mcHandleAttachKey(sqlite3* db, const char* zName, const char* zPath, sqli
             *zErrDyn = sqlite3_mprintf("VFS of database '%s' does not support encryption", zName);
           }
         }
+      }
+      else if (rc != SQLITE_OK && *zErrDyn == NULL && sqlite3_errcode(db) != SQLITE_OK)
+      {
+        /* The key hook refused the database: report its reason */
+        *zErrDyn = sqlite3_mprintf("%s", sqlite3_errmsg(db));
       }
       break;
   }
@@ -2051,7 +2059,12 @@ sqlite3mcHandleMainKey(sqlite3* db, const char* zPath)
   rc = sqlite3mcConfigureFromUri(db, zPath, 1);
   if (rc == SQLITE_OK)
   {
-    sqlite3mcCodecQueryParameters(db, "main", zPath, &rc);
+    if (sqlite3mcCodecQueryParameters(db, "main", zPath, &rc) == 0)
+    {
+      /* No key in the URI: give the key hook (if any) a chance to supply one */
+      rc = sqlite3mcCallKeyHook(db, "main", sqlite3_db_filename(db, "main"));
+      if (rc == SQLITE_NOTFOUND) rc = SQLITE_OK;
+    }
   }
   if (rc != SQLITE_OK)
   {

@@ -1,0 +1,156 @@
+.TH SQLITE3MC-RUN 1 "December 2026" "SQLite3 Multiple Ciphers" "User Commands"
+.SH NAME
+sqlite3mc-run \- run a program with transparent SQLite database encryption
+.SH SYNOPSIS
+.B sqlite3mc-run
+[\fIoptions\fR] [\fB\-\-\fR] \fIprogram\fR [\fIarguments\fR...]
+.br
+.B sqlite3mc-run-gui
+[\fIfile\fR...]
+.SH DESCRIPTION
+.B sqlite3mc-run
+runs an unchanged
+.I program
+with the SQLite3 Multiple Ciphers library in place of the system SQLite
+library.
+.IP \(bu 3
+When the program opens an encrypted database, you are asked for the password.
+The cipher scheme and its parameters are detected by trying the known formats.
+The password is kept in locked memory while the program runs, so each file is
+asked for once per process.
+.IP \(bu 3
+When the program first writes to an unencrypted database, you are asked
+whether to encrypt it now, not now, or never (remembered in the decisions
+file). If you choose to encrypt, you enter a new password twice and the
+database is encrypted before the write happens.
+.PP
+You are asked on the terminal if there is one, otherwise in a dialog
+(kdialog, zenity or a GUI pinentry on Linux and the BSDs, osascript on macOS),
+or by the program given with \fB\-\-askpass\fR.
+.SH OPTIONS
+.TP
+.BR \-\-ui= auto|tty|gui|askpass|none
+How to ask. \fBauto\fR (default): askpass program if set, the terminal if a
+standard stream is a terminal, a GUI dialog if there is a display, the
+terminal of the process otherwise. \fBnone\fR never asks: encrypted databases
+can't be opened, plaintext databases stay plaintext.
+.TP
+.BI \-\-gui= PROGRAM
+GUI helper to use: \fBzenity\fR, \fBkdialog\fR, \fBpinentry-gnome3\fR,
+\fBpinentry-qt\fR, ..., \fBosascript\fR.
+.TP
+.BI \-\-askpass= PROGRAM
+Program that asks for the password, like \fBSSH_ASKPASS\fR. It gets the
+prompt text as its argument and \fBSQLITE3MC_ASKPASS_KIND\fR
+(\fBpassword\fR, \fBnewpassword\fR, \fBrepeat\fR or \fBchoice\fR) in its
+environment, prints the answer on standard output and exits with status 0,
+or with another status to cancel. For \fBchoice\fR the answer is
+\fBencrypt\fR, \fBlater\fR or \fBnever\fR.
+.TP
+.BR \-\-encrypt= ask|always|never
+What to do on the first write to an unencrypted database: \fBask\fR
+(default); \fBalways\fR: ask for a new password without the question, and
+make the write fail if the database can't be encrypted (cancelled, no way to
+ask, connection busy); \fBnever\fR: leave unencrypted databases alone.
+.TP
+.BI \-\-cipher= SPEC
+Cipher for databases that get encrypted, as \fIname\fR[\fB:\fIparam\fB=\fIvalue\fR]...,
+for example \fBchacha20\fR (default), \fBaegis\fR, \fBascon128\fR,
+\fBaes256gcm:preset=2\fR or \fBsqlcipher:legacy=4\fR (SQLCipher 4 compatible).
+Values are integers.
+.TP
+.BI \-\-try= SPEC [ ;SPEC ...]
+Formats to try first when opening an encrypted database, for formats that
+can't be detected (non-default KDF iterations or costs, non-default page
+sizes in the legacy formats).
+.TP
+.BI \-\-exclude= DIR [ :DIR ...]
+Never encrypt databases below these directories. The default list holds the
+system directories (/usr, /etc, /var/lib, /opt, ...); this option replaces it.
+.TP
+.BI \-\-include= DIR [ :DIR ...]
+Encrypt only databases below these directories.
+.TP
+.B \-\-backup
+Before encrypting a database, write a plaintext copy
+\fIdatabase\fB.sqlite3mc-backup\fR (not deleted afterwards).
+.TP
+.B \-\-no\-children
+Programs started by \fIprogram\fR use the system SQLite library.
+.TP
+.BI \-\-tries= N
+Password attempts per database (default 3).
+.TP
+.BR \-v ", " \-\-verbose
+Report detected formats, decisions and encryptions on standard error.
+.TP
+.B \-\-check
+Only report whether \fIprogram\fR can be wrapped (dynamically linked against
+libsqlite3, not setuid, not protected by SIP or the hardened runtime on macOS).
+.SH WITHOUT A TERMINAL
+Started from a menu entry, a file manager or the Dock, a program has no
+terminal. \fBsqlite3mc-run\fR notices this (neither standard input nor
+standard error is a terminal) and then shows errors in dialogs, asks
+"Run anyway?" instead of only warning about programs it can't affect, and
+has the library show its warnings in dialogs as well. Everything is also
+appended to \fI$XDG_STATE_HOME/sqlite3mc-run/messages.log\fR.
+.PP
+.B sqlite3mc-run-gui
+(menu entry "Run with encryption") is the desktop side for Linux and the BSDs.
+Without arguments it shows the installed applications (from the .desktop
+files in \fBXDG_DATA_HOME\fR and \fBXDG_DATA_DIRS\fR) with a filter; the
+chosen one can be run with encryption, or get a menu entry and a desktop
+launcher "\fIName\fR (encrypted)" that always runs it with encryption
+(\fI~/.local/share/applications/<id>-encrypted.desktop\fR). Entries
+created earlier can be removed, and "Run with encryption" can be added to the
+context menu of Nautilus, Nemo and Dolphin. With arguments (.desktop files or
+executables, as "Open with" passes them) it runs them with encryption.
+Dialogs use zenity, kdialog or yad (\fBSQLITE3MC_RUN_GUI_TOOL\fR).
+\fB\-\-list\-apps\fR prints the applications it offers.
+.PP
+On Windows, \fBsqlite3mc-runw.exe\fR is the launcher without console: a
+double-click opens a window to choose and run a program, create a desktop
+shortcut, and add "Run with encryption" to the right-click menu (per user, no
+administrator rights); programs can also be dropped on it. On macOS,
+\fBSQLite3MC Run.app\fR accepts dropped programs and creates launcher apps
+(untested).
+.SH ENVIRONMENT
+Each option has an environment variable: \fBSQLITE3MC_RUN_UI\fR,
+\fBSQLITE3MC_RUN_GUI\fR, \fBSQLITE3MC_ASKPASS\fR, \fBSQLITE3MC_RUN_ENCRYPT\fR,
+\fBSQLITE3MC_RUN_CIPHER\fR, \fBSQLITE3MC_RUN_TRY\fR, \fBSQLITE3MC_RUN_EXCLUDE\fR,
+\fBSQLITE3MC_RUN_INCLUDE\fR, \fBSQLITE3MC_RUN_BACKUP\fR,
+\fBSQLITE3MC_RUN_CHILDREN\fR, \fBSQLITE3MC_RUN_TRIES\fR,
+\fBSQLITE3MC_RUN_VERBOSE\fR.
+.TP
+.B SQLITE3MC_RUN_DECISIONS
+File in which "never encrypt" answers are recorded, one \fBnever\fR \fIpath\fR
+line per database. Default: \fI$XDG_CONFIG_HOME/sqlite3mc-run/decisions\fR.
+.TP
+.B SQLITE3MC_RUN_GUI_ERRORS
+1: report in dialogs and the log file (no terminal); 0: only on standard
+error. Default: detected.
+.TP
+.B SQLITE3MC_RUN_LIBDIR
+Directory of the drop-in library, if it is not installed in the default place.
+.SH LIMITS
+Programs that contain their own copy of SQLite (statically linked, for
+example Firefox and Chrome), setuid programs, and on macOS programs protected
+by System Integrity Protection or the hardened runtime are not affected;
+\fBsqlite3mc-run\fR warns about the ones it can recognize.
+The password is in the memory of the process while it runs; anyone who can
+read that memory (the same user with a debugger, root) can read it.
+Each process asks for itself; programs started by \fIprogram\fR ask again.
+See \fIdocs/auto-encrypt-wrapper.md\fR for the security model and all limits.
+.SH EXIT STATUS
+The exit status of \fIprogram\fR; 127 if it can't be started; 2 for usage
+errors. With \fB\-\-check\fR: 0 if the program can be wrapped, 1 if not.
+.SH EXAMPLES
+.nf
+sqlite3mc-run sqlite3 notes.db
+sqlite3mc-run python3 myapp.py
+sqlite3mc-run \-\-gui=zenity \-\-cipher=aegis my-gtk-app
+.fi
+.SH SEE ALSO
+.BR sqlite3 (1),
+.BR ld.so (8),
+.BR dyld (1)
