@@ -21,7 +21,8 @@ echo "  libs:   $($PKG_CONFIG --libs sqlite3mc)"
 $CC -o smoketest "$here/smoketest.c" $($PKG_CONFIG --cflags --libs sqlite3mc)
 ./smoketest "$work/api.db"
 
-# The shell
+# The shell (remove the databases of an earlier run in the same directory)
+rm -f "$work/shell.db" "$work/plain.db"
 sqlite3mc "$work/shell.db" "PRAGMA key='shell key'" "CREATE TABLE t(x)" "INSERT INTO t VALUES (42)" >/dev/null
 out=$(sqlite3mc "$work/shell.db" "PRAGMA key='shell key'" "SELECT x FROM t" | tail -n 1)
 [ "$out" = 42 ] || { echo "FAIL: shell read back '$out'"; exit 1; }
