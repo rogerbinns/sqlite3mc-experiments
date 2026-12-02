@@ -131,6 +131,130 @@ AS_IF([test "x$enable_os_rng" = xyes],
     [AC_DEFINE([SQLITE3MC_USE_OS_RNG], [1], [Define to take all random values directly from the operating system])])
 AM_CONDITIONAL([USE_OS_RNG], [test "x$enable_os_rng" = xyes])
 
+dnl Crypto libraries of the system instead of the bundled code
+dnl (see docs/external-crypto.md and src/crypto_backend.h)
+
+AC_ARG_WITH([crypto],
+    [AS_HELP_STRING([--with-crypto=LIB],
+        [Crypto library for all primitives: bundled (default), system (OpenSSL and libargon2; for distributions),
+         openssl, sodium, nettle or gcrypt. Primitives that LIB does not provide stay bundled.])],
+    [], [with_crypto=bundled])
+
+m4_foreach_w([MC_PRIM], [aes chacha20 poly1305 sha md5 rc4 argon2 rng],
+  [AC_ARG_WITH([crypto-]MC_PRIM,
+    [AS_HELP_STRING([--with-crypto-]MC_PRIM[=LIB], [Implementation of ]MC_PRIM[ (overrides --with-crypto)])],
+    [], [with_crypto_]MC_PRIM[=])])
+
+dnl Libraries that provide each primitive (the same table as in src/crypto_backend.h)
+mc_support_aes="bundled openssl nettle gcrypt"
+mc_support_chacha20="bundled openssl sodium nettle gcrypt"
+mc_support_poly1305="bundled openssl sodium gcrypt"
+mc_support_sha="bundled openssl nettle gcrypt"
+mc_support_md5="bundled openssl nettle gcrypt"
+mc_support_rc4="bundled openssl nettle gcrypt"
+mc_support_argon2="bundled libargon2 openssl sodium gcrypt"
+mc_support_rng="bundled os openssl sodium gcrypt"
+
+AS_CASE([$with_crypto],
+  [bundled|openssl|sodium|nettle|gcrypt], [mc_base=$with_crypto],
+  [system|yes], [mc_base=openssl],
+  [no], [mc_base=bundled],
+  [AC_MSG_ERROR([--with-crypto=$with_crypto: use bundled, system, openssl, sodium, nettle or gcrypt])])
+
+mc_used_libs=""
+mc_summary=""
+for mc_prim in aes chacha20 poly1305 sha md5 rc4 argon2 rng; do
+  eval "mc_support=\$mc_support_$mc_prim"
+  eval "mc_req=\$with_crypto_$mc_prim"
+  if test "x$mc_req" = x; then
+    dnl Default: the base library if it provides the primitive (exceptions as in crypto_backend.h)
+    mc_req=bundled
+    for mc_lib in $mc_support; do
+      test "x$mc_lib" = "x$mc_base" && mc_req=$mc_base
+    done
+    test "x$mc_prim" = xrc4 && test "x$mc_base" = xopenssl && mc_req=bundled
+    test "x$mc_prim" = xrng && test "x$mc_base" = xnettle && mc_req=os
+    test "x$mc_prim" = xargon2 && test "x$with_crypto" = xsystem && mc_req=libargon2
+    eval "mc_explicit_$mc_prim=no"
+  else
+    eval "mc_explicit_$mc_prim=yes"
+  fi
+  mc_ok=no
+  for mc_lib in $mc_support; do
+    test "x$mc_lib" = "x$mc_req" && mc_ok=yes
+  done
+  test "x$mc_ok" = xyes || AC_MSG_ERROR([--with-crypto-$mc_prim=$mc_req: $mc_prim can come from: $mc_support])
+  eval "mc_impl_$mc_prim=$mc_req"
+  AS_CASE([$mc_req], [bundled|os], [],
+    [AS_CASE([" $mc_used_libs "], [*" $mc_req "*], [], [mc_used_libs="$mc_used_libs $mc_req"])])
+done
+
+dnl Find the libraries with pkg-config (OpenSSL also without: the FreeBSD base system has no .pc file)
+CRYPTO_CFLAGS=""
+CRYPTO_LIBS=""
+SQLITE3MC_PC_REQUIRES_PRIVATE=""
+SQLITE3MC_PC_LIBS_PRIVATE=""
+AS_IF([test "x$mc_used_libs" != x], [PKG_PROG_PKG_CONFIG])
+for mc_lib in $mc_used_libs; do
+  AS_CASE([$mc_lib],
+    [openssl],   [mc_module="libcrypto >= 3.0"],
+    [sodium],    [mc_module="libsodium >= 1.0.18"],
+    [nettle],    [mc_module="nettle >= 3.7"],
+    [gcrypt],    [mc_module="libgcrypt >= 1.10"],
+    [libargon2], [mc_module="libargon2"])
+  mc_modname=`echo "$mc_module" | sed 's/ .*//'`
+  AC_MSG_CHECKING([for $mc_module])
+  if test "x$PKG_CONFIG" != x && $PKG_CONFIG --exists "$mc_module"; then
+    AC_MSG_RESULT([yes])
+    CRYPTO_CFLAGS="$CRYPTO_CFLAGS `$PKG_CONFIG --cflags $mc_modname`"
+    CRYPTO_LIBS="$CRYPTO_LIBS `$PKG_CONFIG --libs $mc_modname`"
+    SQLITE3MC_PC_REQUIRES_PRIVATE="$SQLITE3MC_PC_REQUIRES_PRIVATE $mc_modname"
+    test "x$mc_lib" = xopenssl && mc_openssl_version=`$PKG_CONFIG --modversion libcrypto`
+  elif test "x$mc_lib" = xopenssl; then
+    AC_MSG_RESULT([no, trying -lcrypto])
+    AC_CHECK_LIB([crypto], [EVP_CIPHER_fetch],
+      [CRYPTO_LIBS="$CRYPTO_LIBS -lcrypto"; SQLITE3MC_PC_LIBS_PRIVATE="$SQLITE3MC_PC_LIBS_PRIVATE -lcrypto"],
+      [AC_MSG_ERROR([OpenSSL 3 (libcrypto) not found])])
+    AC_CHECK_DECL([OSSL_KDF_PARAM_ARGON2_LANES], [mc_openssl_version=3.2], [mc_openssl_version=3.0],
+      [[#include <openssl/core_names.h>]])
+  else
+    AC_MSG_RESULT([no])
+    AC_MSG_ERROR([crypto library $mc_module not found (install its development package and pkg-config)])
+  fi
+done
+
+dnl Argon2 is in OpenSSL from version 3.2 on
+if test "x$mc_impl_argon2" = xopenssl; then
+  AS_VERSION_COMPARE([$mc_openssl_version], [3.2], [
+    AS_IF([test "x$mc_explicit_argon2" = xyes],
+      [AC_MSG_ERROR([--with-crypto-argon2=openssl requires OpenSSL 3.2 or later])])
+    AC_MSG_NOTICE([OpenSSL $mc_openssl_version has no Argon2: Argon2 stays bundled (or use --with-crypto-argon2=libargon2)])
+    mc_impl_argon2=bundled], [], [])
+fi
+
+for mc_prim in aes chacha20 poly1305 sha md5 rc4 argon2 rng; do
+  eval "mc_impl=\$mc_impl_$mc_prim"
+  mc_PRIM=`echo $mc_prim | tr a-z A-Z`
+  mc_IMPL=`echo $mc_impl | tr a-z A-Z`
+  AC_DEFINE_UNQUOTED([SQLITE3MC_CRYPTO_$mc_PRIM], [SQLITE3MC_CRYPTO_LIB_$mc_IMPL])
+  mc_summary="$mc_summary $mc_prim=$mc_impl"
+done
+AC_MSG_NOTICE([sqlite3mc crypto:$mc_summary (Ascon and AEGIS: bundled)])
+
+dnl The bundled argon2.h must not hide the one of libargon2
+ARGON2_BUNDLED_CFLAGS=""
+AS_IF([test "x$mc_impl_argon2" = xbundled], [ARGON2_BUNDLED_CFLAGS='-I$(top_srcdir)/src/argon2/include'])
+
+dnl Without the leading blanks of the loops above
+SQLITE3MC_PC_REQUIRES_PRIVATE=`echo $SQLITE3MC_PC_REQUIRES_PRIVATE`
+SQLITE3MC_PC_LIBS_PRIVATE=`echo $SQLITE3MC_PC_LIBS_PRIVATE`
+
+AC_SUBST([CRYPTO_CFLAGS])
+AC_SUBST([CRYPTO_LIBS])
+AC_SUBST([ARGON2_BUNDLED_CFLAGS])
+AC_SUBST([SQLITE3MC_PC_REQUIRES_PRIVATE])
+AC_SUBST([SQLITE3MC_PC_LIBS_PRIVATE])
+
 dnl Enable cipher codec
 
 AC_ARG_ENABLE(codec,
@@ -261,7 +385,7 @@ case "${host_os}" in
         build_mac=yes
         ;;
     *)
-        AC_MSG_ERROR(["OS $host_os is not supported"])
+        dnl Other Unix systems (the BSDs, Solaris, ...) are built like Linux
         ;;
 esac
 
