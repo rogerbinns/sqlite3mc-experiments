@@ -53,7 +53,7 @@ Contents:
 
 ## 1. Using it
 
-### Building
+### 1.1 Building
 
 ```
 cd sqlite3mc-run
@@ -61,7 +61,8 @@ make                     # Linux, BSD: build/libsqlite3.so.0 and build/sqlite3mc
 make check-abi           # every API symbol of the system libsqlite3 is exported?
 make install PREFIX=/usr/local
 make OS=Darwin           # macOS: build/libsqlite3.dylib (written, untested)
-make windows             # mingw-w64: build/win/sqlite3.dll and build/win/sqlite3mc-run.exe
+make OS=Darwin app       # macOS: build/SQLite3MC Run.app (on a Mac; written, untested)
+make windows             # mingw-w64: build/win/sqlite3.dll, sqlite3mc-run.exe, sqlite3mc-runw.exe
 ```
 
 The library is built from the amalgamation (`src/sqlite3mc.c`) plus the
@@ -77,9 +78,11 @@ the one it replaces. The installed files are:
 | `libsqlite3.so.0` / `libsqlite3.dylib` | `$PREFIX/lib/sqlite3mc-run/` (a private directory: it does not replace the system library) |
 | `sqlite3mc-run` | `$PREFIX/bin/` |
 | `sqlite3mc-run.1` | `$PREFIX/share/man/man1/` |
-| Windows: `sqlite3mc-run.exe` and `sqlite3.dll` | together, in any directory |
+| Linux/BSD desktop: `sqlite3mc-run-gui`, `sqlite3mc-run.desktop`, `sqlite3mc-run.svg` | `$PREFIX/bin/`, `$PREFIX/share/applications/`, `$PREFIX/share/icons/hicolor/scalable/apps/` |
+| Windows: `sqlite3mc-run.exe`, `sqlite3mc-runw.exe` and `sqlite3.dll` | together, in any directory |
+| macOS: `SQLite3MC Run.app` | anywhere, e.g. `/Applications` (it carries its own library) |
 
-### Running
+### 1.2 Running
 
 ```
 sqlite3mc-run [options] [--] program [arguments...]
@@ -102,6 +105,7 @@ sqlite3mc-run.exe [options] [--] program.exe [arguments...]
 | `--sourceid-compat` | `SQLITE3MC_RUN_SOURCEID` | see section 10 (automatic for the `sqlite3` shell) |
 | `-v`, `--verbose` | `SQLITE3MC_RUN_VERBOSE=1` | report formats, decisions and encryptions on stderr |
 | `--check` | | only report whether the program can be wrapped |
+| | `SQLITE3MC_RUN_GUI_ERRORS` | `1`: report errors in dialogs and the log file; `0`: only on stderr; default: `1` when neither stdin nor stderr is a terminal (section 1.3) |
 | | `SQLITE3MC_RUN_DECISIONS` | the file of "never encrypt" answers (default `~/.config/sqlite3mc-run/decisions`; Windows `%APPDATA%\sqlite3mc-run\decisions.txt`) |
 
 A cipher spec is `name[:param=value]...` with integer values, for example
@@ -123,6 +127,137 @@ An `--askpass` program gets the prompt text as its only argument and
 `SQLITE3MC_ASKPASS_KIND` (`password`, `newpassword`, `repeat` or `choice`) in its
 environment. It prints the answer on stdout and exits 0, or exits non-zero to
 cancel. For `choice` the answer is `encrypt`, `later` or `never`.
+
+### 1.3 Using it without a terminal
+
+Most users start programs from a menu, a file manager, the Dock or Explorer,
+not from a terminal. Then standard error goes nowhere, and a password prompt
+on a terminal can't be answered. For that case:
+
+- **Every launcher notices that there is no terminal.** If neither stdin nor
+  stderr is a terminal (`SQLITE3MC_RUN_GUI_ERRORS` overrides this):
+  - passwords are asked in dialogs (section 6 already prefers a GUI dialog
+    when there is no terminal);
+  - fatal errors of the launcher ("command not found", library missing)
+    appear in an error dialog;
+  - the warnings about programs that can't be wrapped (own SQLite, setuid,
+    SIP, hardened runtime) become a question "Run anyway?";
+  - the library shows its warnings and errors (wrong password three times,
+    cancelled, "stays unencrypted", encryption failed) in a dialog that does
+    not block the program and stays up after it exits (zenity, kdialog or
+    yad; `osascript` on macOS; a message box on Windows), or as a
+    notification (`notify-send`) without any dialog program;
+  - everything is also appended to a log file:
+    `$XDG_STATE_HOME/sqlite3mc-run/messages.log` (default
+    `~/.local/state/...`), or `%LOCALAPPDATA%\sqlite3mc-run\messages.log` on
+    Windows.
+
+  Nothing goes only to a terminal that nobody sees.
+
+#### Linux and the BSDs (freedesktop desktops)
+
+`make install` adds the menu entry **Run with encryption** (Utility/Security),
+which starts `sqlite3mc-run-gui`, a small separate shell script that only
+calls `sqlite3mc-run`:
+
+1. Open **Run with encryption** from the applications menu. A list shows the
+   installed applications, read from the `.desktop` files in
+   `XDG_DATA_HOME` and `XDG_DATA_DIRS`. The list also has these entries:
+   - **Filter the list...**: only applications whose name contains a text;
+   - **Another program (choose a file)...**;
+   - **Remove entries created earlier...**;
+   - **Add "Run with encryption" to the context menu of the file managers**.
+2. Choose an application, then one of:
+   - **Run it now with encryption.** The `Exec` line is parsed as the Desktop
+     Entry Specification says (string escapes, quoting, field codes; no files
+     are passed).
+   - **Create a menu entry that always runs it with encryption.** This writes
+     `~/.local/share/applications/<id>-encrypted.desktop`:
+     - Name (and every `Name[xx]`) + " (encrypted)";
+     - Icon, Comment, Categories, MimeType and the other visible keys
+       copied;
+     - `Exec=sqlite3mc-run <original Exec>`, whose field codes (`%f %F %u
+       %U ...`) stay valid, so "Open with" on a document still works;
+     - `DBusActivatable` and `Actions` dropped, because they would start the
+       program without the wrapper;
+     - marked `X-SQLite3MC-Run-Wrapped=true`, so **Remove** finds it.
+   - **Create a menu entry and a desktop launcher.** Also copies the entry to
+     the desktop directory, executable, and marks it trusted for GNOME
+     (`gio set ... metadata::trusted true`) where `gio` exists.
+3. From then on, the "(encrypted)" entry in the menu starts the program with
+   encryption.
+
+**Open with.** The menu entry declares the MIME types of executables, shell
+scripts and `.desktop` files. "Open with → Run with encryption" on such a file
+runs it with encryption, as does `sqlite3mc-run-gui FILE...` (a `.desktop`
+file or an executable). The file manager entry in the list adds:
+- a script "Run with encryption" for Nautilus (Files) and Nemo, under
+  Scripts in their context menu;
+- a service menu for Dolphin.
+
+Dialogs come from zenity, kdialog (preferred in KDE) or yad
+(`SQLITE3MC_RUN_GUI_TOOL` chooses one). Without any of them, the window can't
+be shown; the error goes to `notify-send` and the log file.
+
+#### Windows
+
+`sqlite3mc-runw.exe` is the launcher without console: it is linked for the
+GUI subsystem, like `pythonw.exe`. `sqlite3mc-run.exe` stays the console
+program for the command line.
+
+1. **Double-click `sqlite3mc-runw.exe`.** A small window opens:
+   - **Program** field, **Browse...** (file picker for `.exe` and `.lnk`);
+   - **Run** runs the program with encryption;
+   - **Create desktop shortcut** writes `<Name> (encrypted).lnk` on the
+     desktop: it starts `sqlite3mc-runw.exe "<program>"` with the program's
+     icon and working directory;
+   - **Add "Run with encryption" to the right-click menu** / **Remove**.
+     These write `HKCU\Software\Classes\SystemFileAssociations\.exe\shell\sqlite3mc-run`
+     (and the same for `.lnk`): per user, no administrator rights. The window
+     shows whether the entry is installed.
+2. **Drag a program (or a shortcut to one) onto `sqlite3mc-runw.exe`**, or onto
+   a shortcut to it. The program runs with encryption, with no console window.
+3. **Right-click a program → Run with encryption**, once the entry is
+   installed.
+
+Passwords are asked in dialog boxes, and every launcher and library error is
+shown in a message box. For scripted set-up, both launchers also take
+`--create-shortcut PROGRAM`, `--install-menu` and `--remove-menu`.
+
+#### macOS (written, not tested)
+
+`make OS=Darwin app` builds **SQLite3MC Run.app** on a Mac. It needs no Xcode:
+it is an AppleScript applet made with `osacompile`, PlistBuddy and
+`codesign`, which are all part of macOS. The app carries `sqlite3mc-run` and
+`libsqlite3.dylib` in `Contents/Resources`.
+
+1. **Drop a program** (an `.app` or an executable) on SQLite3MC Run, or on its
+   Dock icon. It runs with encryption. For an `.app`, the executable named by
+   `CFBundleExecutable` is started directly, because starting it with `open`
+   would go through LaunchServices without the `DYLD_*` variables.
+2. **Double-click SQLite3MC Run.** A list offers:
+   - **Run a program with encryption** (file chooser);
+   - **Create a launcher for a program.** This compiles a small applet
+     `~/Applications/<Name> (encrypted).app` with the program's icon (signed
+     ad hoc), to keep in the Dock. The launcher calls the `sqlite3mc-run`
+     inside SQLite3MC Run.app, so that app must stay where it is.
+3. Passwords and errors appear in `osascript` dialogs, never in Terminal. A
+   program that macOS protects (SIP, hardened runtime) can't be wrapped
+   (section 4.2); the "Run anyway?" dialog says so.
+
+A Finder Quick Action ("Run with encryption" in the context menu) was **not
+done**. It needs either an Automator workflow bundle (an undocumented,
+archived format) or an Objective-C service provider, and neither can be
+written or checked without a Mac. Dropping on the Dock icon covers the same
+use.
+
+#### What was tested
+
+| platform | tested | written only |
+|---|---|---|
+| Linux | `sqlite3mc-run-gui` with zenity and kdialog under Xvfb, driven by xdotool (section 12.9). Created entries checked with `desktop-file-validate` and started through an independent Exec parser. The launcher's "Run anyway?" and error dialogs; the library's log file without display. | yad; real file managers (the Nautilus/Nemo/Dolphin files are only checked for content); `gtk-launch`/`gio launch` (not installed) |
+| Windows | `sqlite3mc-runw.exe` under wine 10: the window, file picker, shortcut (read back through `IShellLink`), registry entry, drag and drop as an argument, no console, message boxes, the shortcut started with `start` (section 12.7) | real Windows, Explorer's real right-click menu and drag and drop, SmartScreen |
+| macOS | bundle layout and Info.plist with stand-ins for osacompile/PlistBuddy/codesign on Linux; plist lint; AppleScript handler structure (section 12.10) | everything that runs: the applet, the dialogs, the launchers, Gatekeeper |
 
 ---
 
@@ -808,6 +943,9 @@ strength check is enforced.
 | macOS | DYLD_LIBRARY_PATH + DYLD_INSERT_LIBRARIES | tty, askpass, osascript | mlock | **written only**; SIP and hardened runtime block most programs (4.2) |
 | Windows x64 | suspended start + remote LoadLibrary + import patching | console, askpass, dialog box | VirtualLock + WER exclusion | **tested under wine 10.0** only (12.7) |
 | Windows x86 | same, with a 32-bit build | same | same | written; build with `MINGW_CC=i686-w64-mingw32-gcc` |
+| Linux/BSD desktop (`sqlite3mc-run-gui`, menu entry) | — | zenity, kdialog, yad | — | **tested** with zenity and kdialog under Xvfb (12.9); yad written only |
+| Windows GUI launcher (`sqlite3mc-runw.exe`) | as Windows x64 | dialog box, message boxes | — | **tested under wine 10.0** only (12.7) |
+| macOS app (`SQLite3MC Run.app`) | as macOS | osascript | — | **written only**; layout checked on Linux (12.10) |
 
 "Tested" means the test scripts of section 12 ran there; nothing was tested
 on real Windows or on a Mac.
@@ -929,7 +1067,23 @@ Checks:
 - dialog box under Xvfb (password; message box + new-password dialog with
   two fields; Escape).
 
-**Result: 14 passed, 0 failed** with wine 10.0. In the Escape check, the first
+`sqlite3mc-runw.exe` (section 1.3), with a GUI test program that imports the
+plain `sqlite3.dll` and records whether it has a console:
+- PE subsystem "Windows GUI";
+- drag and drop (the program as argument): the program runs wrapped, has no
+  console, and the launcher prints nothing;
+- `--install-menu` / `--remove-menu`: the HKCU registry key and its command;
+- the window, driven with xdotool: Add and Remove (registry checked), Browse
+  (the file picker opens), Create desktop shortcut (the `.lnk` read back
+  through `IShellLink`: target `sqlite3mc-runw.exe`, argument the program,
+  the program's icon), Run;
+- the created shortcut started with `wine start` as Explorer would: the
+  program runs wrapped;
+- errors: a missing program gives a launcher message box (exit 127); a
+  cancelled password gives the library's message box and a `messages.log`
+  entry.
+
+**Result: 29 passed, 0 failed** with wine 10.0. In the Escape check, the first
 key press can be lost while wine maps the dialog, so the test presses Escape
 again after a while. This is a test timing matter. Real Windows was not
 available.
@@ -953,11 +1107,61 @@ Checks:
 **Result: 15 passed, 0 failed; 30 crashes consistent (13 plaintext, 17
 encrypted).**
 
-### 12.9 Re-running
+### 12.9 The Linux desktop: `desktop-tests.py BUILDDIR WORKDIR [zenity|kdialog]`
+
+The test uses a private HOME and `XDG_DATA_DIRS` with test applications: a
+small Python program that writes to a database named in its arguments or the
+environment, one with `NoDisplay`, and a link entry. With zenity and with
+kdialog, under Xvfb with xdotool:
+- `--list-apps` shows only the two visible applications;
+- the chooser: Filter → "Notes" → Test Notes → Run: the program runs wrapped
+  and its database is encrypted;
+- "Create a menu entry and a desktop launcher":
+  - both files are written, the desktop one executable;
+  - Name and `Name[de]` get " (encrypted)";
+  - Exec is `sqlite3mc-run` + the original line with `%f`;
+  - `DBusActivatable`, `Actions` and the action groups are gone;
+  - Icon is copied and the mark is set;
+  - the entry is started through an independent Python implementation of the
+    specification's Exec rules, with a file for `%f`: the program runs
+    wrapped and encrypts that file;
+- "Open with": `sqlite3mc-run-gui file.desktop` runs it wrapped;
+- the file manager entry: the Dolphin service menu and the executable
+  Nautilus/Nemo scripts are written;
+- Remove: the checked entry is deleted, the other kept;
+- error paths: a non-program argument → an error dialog, exit 1, and a log
+  entry; the launcher without terminal on a program with its own SQLite →
+  "Run anyway?": Cancel does not start it, "Run anyway" does.
+
+**Result: 32 passed, 0 failed** (16 per tool).
+
+`lint.sh` runs in podman (Debian sid packages):
+- `shellcheck -S warning` on all shell scripts: clean. It found one real bug,
+  an unquoted assignment of a path with spaces, before the commit;
+- `desktop-file-validate` on the menu entry and the created entries: valid,
+  with a hint only (Security could be paired with Settings or System);
+- `plistutil` and python's `plistlib` on the macOS plist: valid.
+
+### 12.10 The macOS bundle on Linux: `macos-bundle-test.sh BUILDDIR WORKDIR`
+
+`macos/build-app.sh` runs with stand-ins for osacompile, PlistBuddy and
+codesign. They write the skeleton osacompile writes, and merge plists as
+PlistBuddy does. The test then checks:
+- the bundle layout (applet, script, PkgInfo, launcher, library and symlink
+  in Resources);
+- the merged Info.plist: the applet keys are kept; our identifier, version and
+  document types replace osacompile's catch-all;
+- that the AppleScript handlers are balanced and present.
+
+**Result: 16 passed, 0 failed.** This checks our build script and files, not
+anything a Mac would do.
+
+### 12.11 Re-running
 
 `~/sqlite3mc-review/review-artifacts/auto-encrypt-wrapper/rerun-all.sh` (in
 the review artifacts, not in the repository) builds the three variants and runs
-12.1–12.7 in parallel on about 6 cores. It takes about 20 minutes.
+12.1–12.7, 12.9 and 12.10 in parallel on about 6 cores. It takes about 25
+minutes.
 `bsd-test.sh` (12.8) runs separately, on the target system.
 
 ---
@@ -993,4 +1197,16 @@ the review artifacts, not in the repository) builds the three variants and runs
    per-process store already meets "ask once while the program runs". Is it
    worth it?
 7. **macOS.** Someone with a Mac needs to verify section 4.2, and whether
-   `DYLD_LIBRARY_PATH` can override a library in the shared cache at all.
+   `DYLD_LIBRARY_PATH` can override a library in the shared cache at all. The
+   app bundle (section 1.3) has never run: the AppleScript must at least be
+   compiled once, and Gatekeeper's view of an unnotarized applet checked.
+8. **Without a terminal** (section 1.3):
+   - Is a detached dialog per library warning right, or should warnings be
+     collected and shown once at exit?
+   - Windows shows a modal message box, so that the message is not lost when
+     the program exits right after the error.
+9. **Windows distribution.** An unsigned `sqlite3mc-runw.exe` that injects a
+   DLL will trigger SmartScreen and possibly antivirus heuristics. Signing it
+   is outside the scope of this branch.
+10. **Finder Quick Action** on macOS: worth an Objective-C service provider,
+    or is the Dock icon enough?

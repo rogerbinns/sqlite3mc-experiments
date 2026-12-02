@@ -52,6 +52,12 @@ SQLITE3MC_ASKPASS, SQLITE3MC_RUN_ENCRYPT, SQLITE3MC_RUN_CIPHER, SQLITE3MC_RUN_TR
 SQLITE3MC_RUN_EXCLUDE, SQLITE3MC_RUN_INCLUDE, SQLITE3MC_RUN_BACKUP,
 SQLITE3MC_RUN_CHILDREN, SQLITE3MC_RUN_TRIES, SQLITE3MC_RUN_VERBOSE,
 SQLITE3MC_RUN_DECISIONS (file of "never encrypt" decisions).
+
+Without a terminal (started from a menu entry, a file manager or the Dock)
+errors and warnings are shown in dialogs and logged to
+\$XDG_STATE_HOME/sqlite3mc-run/messages.log (SQLITE3MC_RUN_GUI_ERRORS=0|1
+overrides the detection). To choose a program in a window and create menu
+entries or desktop launchers, use sqlite3mc-run-gui ("Run with encryption").
 EOF
 }
 

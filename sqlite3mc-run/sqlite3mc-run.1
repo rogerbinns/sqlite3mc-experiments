@@ -4,6 +4,9 @@ sqlite3mc-run \- run a program with transparent SQLite database encryption
 .SH SYNOPSIS
 .B sqlite3mc-run
 [\fIoptions\fR] [\fB\-\-\fR] \fIprogram\fR [\fIarguments\fR...]
+.br
+.B sqlite3mc-run-gui
+[\fIfile\fR...]
 .SH DESCRIPTION
 .B sqlite3mc-run
 runs an unchanged
@@ -84,6 +87,33 @@ Report detected formats, decisions and encryptions on standard error.
 .B \-\-check
 Only report whether \fIprogram\fR can be wrapped (dynamically linked against
 libsqlite3, not setuid, not protected by SIP or the hardened runtime on macOS).
+.SH WITHOUT A TERMINAL
+Started from a menu entry, a file manager or the Dock, a program has no
+terminal. \fBsqlite3mc-run\fR notices this (neither standard input nor
+standard error is a terminal) and then shows errors in dialogs, asks
+"Run anyway?" instead of only warning about programs it can't affect, and
+has the library show its warnings in dialogs as well. Everything is also
+appended to \fI$XDG_STATE_HOME/sqlite3mc-run/messages.log\fR.
+.PP
+.B sqlite3mc-run-gui
+(menu entry "Run with encryption") is the desktop side for Linux and the BSDs.
+Without arguments it shows the installed applications (from the .desktop
+files in \fBXDG_DATA_HOME\fR and \fBXDG_DATA_DIRS\fR) with a filter; the
+chosen one can be run with encryption, or get a menu entry and a desktop
+launcher "\fIName\fR (encrypted)" that always runs it with encryption
+(\fI~/.local/share/applications/<id>-encrypted.desktop\fR). Entries
+created earlier can be removed, and "Run with encryption" can be added to the
+context menu of Nautilus, Nemo and Dolphin. With arguments (.desktop files or
+executables, as "Open with" passes them) it runs them with encryption.
+Dialogs use zenity, kdialog or yad (\fBSQLITE3MC_RUN_GUI_TOOL\fR).
+\fB\-\-list\-apps\fR prints the applications it offers.
+.PP
+On Windows, \fBsqlite3mc-runw.exe\fR is the launcher without console: a
+double-click opens a window to choose and run a program, create a desktop
+shortcut, and add "Run with encryption" to the right-click menu (per user, no
+administrator rights); programs can also be dropped on it. On macOS,
+\fBSQLite3MC Run.app\fR accepts dropped programs and creates launcher apps
+(untested).
 .SH ENVIRONMENT
 Each option has an environment variable: \fBSQLITE3MC_RUN_UI\fR,
 \fBSQLITE3MC_RUN_GUI\fR, \fBSQLITE3MC_ASKPASS\fR, \fBSQLITE3MC_RUN_ENCRYPT\fR,
@@ -95,6 +125,10 @@ Each option has an environment variable: \fBSQLITE3MC_RUN_UI\fR,
 .B SQLITE3MC_RUN_DECISIONS
 File in which "never encrypt" answers are recorded, one \fBnever\fR \fIpath\fR
 line per database. Default: \fI$XDG_CONFIG_HOME/sqlite3mc-run/decisions\fR.
+.TP
+.B SQLITE3MC_RUN_GUI_ERRORS
+1: report in dialogs and the log file (no terminal); 0: only on standard
+error. Default: detected.
 .TP
 .B SQLITE3MC_RUN_LIBDIR
 Directory of the drop-in library, if it is not installed in the default place.
