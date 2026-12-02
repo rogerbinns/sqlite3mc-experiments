@@ -27,7 +27,9 @@ CMAKE_ON=	SQLITE_ENABLE_PREUPDATE_HOOK SQLITE_ENABLE_SESSION
 # DEFAULT_VERSIONS+=ssl=...) for AES, ChaCha20, Poly1305, SHA, HMAC, PBKDF2,
 # MD5 and random numbers, security/libargon2 for Argon2; only RC4, Ascon and
 # AEGIS stay bundled. OPENSSL_ROOT_DIR is used only where libcrypto has no
-# pkg-config file (base OpenSSL of FreeBSD 14).
+# pkg-config file (base OpenSSL of FreeBSD 14). LibreSSL (ssl=libressl) works
+# with the OPENSSL option from LibreSSL 3.5 on; Argon2 still comes from
+# security/libargon2.
 OPTIONS_DEFINE=		LIBEDIT
 OPTIONS_DEFAULT=	LIBEDIT OPENSSL
 OPTIONS_SINGLE=		CRYPTO
@@ -57,15 +59,6 @@ OPENSSL_CMAKE_ON=	-DOPENSSL_ROOT_DIR=${OPENSSLBASE} \
 SODIUM_LIB_DEPENDS=	libsodium.so:security/libsodium
 SODIUM_CMAKE_ON=	-DSQLITE3MC_CRYPTO=sodium
 
-.include <bsd.port.pre.mk>
-
-# The OpenSSL backend uses OpenSSL 3 interfaces (EVP_CIPHER_fetch, EVP_MAC),
-# which LibreSSL does not have; with DEFAULT_VERSIONS+=ssl=libressl choose
-# another CRYPTO option.
-.if ${PORT_OPTIONS:MOPENSSL} && ${SSL_DEFAULT:Mlibressl*}
-BROKEN=		the OPENSSL option requires OpenSSL 3.0 or later, not LibreSSL: choose another CRYPTO option
-.endif
-
 # The tests are built only for "make test" (they compile the amalgamation
 # nine times). threadtest is excluded: it has the CTest label "flaky" (it
 # fails now and then, a race in the test, not in the library). cmake.mk's
@@ -78,4 +71,4 @@ do-test:
 		${SETENVI} ${WRK_ENV} ${TEST_ENV} ctest -j ${MAKE_JOBS_NUMBER} \
 			--label-exclude flaky --output-on-failure
 
-.include <bsd.port.post.mk>
+.include <bsd.port.mk>
