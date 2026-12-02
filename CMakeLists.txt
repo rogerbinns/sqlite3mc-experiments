@@ -78,6 +78,10 @@ OPTION(SQLITE3MC_SECURE_MEMORY "Enable pragma to secure freed memory" OFF)
 OPTION(SQLITE3MC_OMIT_AES_HARDWARE_SUPPORT "Omit AES hardware support" OFF)
 OPTION(SQLITE3MC_USE_OS_RNG "Take all random values directly from the operating system" OFF)
 
+# Crypto libraries of the system instead of the bundled code (SQLITE3MC_CRYPTO,
+# SQLITE3MC_CRYPTO_<primitive>; see docs/external-crypto.md)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Sqlite3mcCrypto.cmake)
+
 # TCL
 #OPTION(SQLITE_ENABLE_TCL "Enable TCL interface" OFF)
 
@@ -133,6 +137,7 @@ set(SQLITE3MC_BASE_DEFINITIONS
   $<$<BOOL:${SQLITE_LIKE_DOESNT_MATCH_BLOBS}>:SQLITE_LIKE_DOESNT_MATCH_BLOBS=1>
   $<$<BOOL:${SQLITE_ENABLE_SNAPSHOT}>:SQLITE_ENABLE_SNAPSHOT=1>
   $<$<BOOL:${SQLITE3MC_VLE}>:SQLITE3MC_VLE=1>
+  ${SQLITE3MC_CRYPTO_DEFINITIONS}
 )
 
 set(SQLITE3MC_LIBONLY_DEFINITIONS 
@@ -249,10 +254,14 @@ set(SQLITE3MC_SHELL_SRCS
 set(SQLITE3MC_INCLUDEDIRS
   src
   src/aegis/include
-  src/argon2/include
 )
+# The bundled argon2.h must not hide the one of libargon2
+if(SQLITE3MC_CRYPTO_ARGON2_BUNDLED)
+  list(APPEND SQLITE3MC_INCLUDEDIRS src/argon2/include)
+endif()
+list(APPEND SQLITE3MC_INCLUDEDIRS ${SQLITE3MC_CRYPTO_INCLUDE_DIRS})
 
-set(SQLITE3MC_LINK_LIBRARIES )
+set(SQLITE3MC_LINK_LIBRARIES ${SQLITE3MC_CRYPTO_LIBRARIES})
 
 set(SQLITE3MC_DLL_DEFINITIONS )
 
@@ -266,7 +275,7 @@ endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux"
     OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  set(SQLITE3MC_LINK_LIBRARIES
+  list(APPEND SQLITE3MC_LINK_LIBRARIES
     pthread
     dl
     m
@@ -405,6 +414,25 @@ install(FILES
   ${CMAKE_CURRENT_BINARY_DIR}/sqlite3mcConfig.cmake
   DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/sqlite3mc"
 )
+
+# pkg-config file, from the template that autoconf uses as well; Requires.private
+# and Libs.private name the crypto libraries (see cmake/Sqlite3mcCrypto.cmake)
+set(prefix "${CMAKE_INSTALL_PREFIX}")
+set(exec_prefix "\${prefix}")
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  set(includedir "${CMAKE_INSTALL_INCLUDEDIR}")
+else()
+  set(includedir "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+  set(libdir "${CMAKE_INSTALL_LIBDIR}")
+else()
+  set(libdir "\${exec_prefix}/${CMAKE_INSTALL_LIBDIR}")
+endif()
+set(VERSION "${SQLITE3MC_VERSION}")
+set(SQLITE3MC_LIBNAME "${SQLITE3MC_TARGET}")
+configure_file(sqlite3mc.pc.in ${CMAKE_CURRENT_BINARY_DIR}/sqlite3mc.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/sqlite3mc.pc DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
 # Shell Executable project
 if(SQLITE3MC_BUILD_SHELL)
