@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<!-- maintainer-needed -->
+	<longdescription lang="en">
+		SQLite3 Multiple Ciphers is SQLite with an extension that encrypts
+		database files, compatible with sqleet (ChaCha20-Poly1305), wxSQLite3
+		(AES-128/256-CBC), SQLCipher 1 to 4, System.Data.SQLite (RC4), and with
+		the Ascon-128, AEGIS and AES-256-GCM schemes. The library, its headers
+		(in /usr/include/sqlite3mc), the pkg-config module sqlite3mc and the
+		shell sqlite3mc install next to dev-db/sqlite without conflicts.
+	</longdescription>
+	<use>
+		<flag name="gcrypt">Take all cryptographic primitives (except Ascon and AEGIS) from <pkg>dev-libs/libgcrypt</pkg></flag>
+		<flag name="libedit">Use <pkg>dev-libs/libedit</pkg> for line editing in the shell</flag>
+		<flag name="nettle">Take the cryptographic primitives from <pkg>dev-libs/nettle</pkg> and Argon2 from <pkg>app-crypt/argon2</pkg> (Poly1305 stays bundled)</flag>
+		<flag name="openssl">Take the cryptographic primitives from <pkg>dev-libs/openssl</pkg> and Argon2 from <pkg>app-crypt/argon2</pkg> (RC4 stays bundled); the recommended choice</flag>
+		<flag name="sodium">Take ChaCha20, Poly1305 and random numbers from <pkg>dev-libs/libsodium</pkg> and Argon2 from <pkg>app-crypt/argon2</pkg> (AES, SHA, MD5 and RC4 stay bundled)</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">utelle/SQLite3MultipleCiphers</remote-id>
+		<bugs-to>https://github.com/utelle/SQLite3MultipleCiphers/issues</bugs-to>
+		<changelog>https://github.com/utelle/SQLite3MultipleCiphers/blob/main/CHANGELOG.md</changelog>
+		<doc>https://utelle.github.io/SQLite3MultipleCiphers/</doc>
+	</upstream>
+</pkgmetadata>
