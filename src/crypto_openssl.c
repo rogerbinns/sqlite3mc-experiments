@@ -25,16 +25,40 @@
 */
 
 #include <openssl/opensslv.h>
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
+#if defined(LIBRESSL_VERSION_NUMBER)
+/*
+** LibreSSL (OpenBSD's libcrypto; also packaged by other systems) has the
+** OpenSSL 1.1 interface: no providers, no library contexts, no fetching, no
+** EVP_MAC and no Argon2. The functions below use the 1.1 calls instead
+** (marked MC_OSSL_LIBRESSL); the algorithms and their results are the same.
+** LibreSSL 3.5 or later is needed (opaque contexts, CRYPTO_poly1305_*).
+*/
+#define MC_OSSL_LIBRESSL 1
+#if LIBRESSL_VERSION_NUMBER < 0x3050000fL
+#error "The OpenSSL backend of SQLite3 Multiple Ciphers requires LibreSSL 3.5 or later"
+#endif
+#elif OPENSSL_VERSION_NUMBER < 0x30000000L
 #error "The OpenSSL backend of SQLite3 Multiple Ciphers requires OpenSSL 3.0 or later"
 #endif
 #include <openssl/evp.h>
-#include <openssl/core_names.h>
-#include <openssl/params.h>
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
+#if MC_OSSL_LIBRESSL
+#include <openssl/hmac.h>
+#include <openssl/poly1305.h>
+/* No fetching: the algorithms are static objects, which need no freeing */
+typedef void EVP_MAC;
+#define EVP_CipherInit_ex2(ctx, cipher, key, iv, enc, params) EVP_CipherInit_ex(ctx, cipher, NULL, key, iv, enc)
+#define EVP_EncryptInit_ex2(ctx, cipher, key, iv, params)     EVP_EncryptInit_ex(ctx, cipher, NULL, key, iv)
+#define EVP_DigestInit_ex2(ctx, md, params)                   EVP_DigestInit_ex(ctx, md, NULL)
+#define EVP_CIPHER_free(cipher) ((void) (cipher))
+#define EVP_MAC_free(mac)       ((void) (mac))
+#else
+#include <openssl/core_names.h>
+#include <openssl/params.h>
 #include <openssl/kdf.h>
 #include <openssl/provider.h>
+#endif
 #include <limits.h>
 
 /* Explicitly fetched algorithms (NULL: fetch implicitly) */
@@ -46,9 +70,11 @@ static EVP_CIPHER* gMcOsslChaCha20  = NULL;
 static EVP_MAC*    gMcOsslPoly1305  = NULL;
 static EVP_MAC*    gMcOsslHmac      = NULL;
 /* RC4: library context with the legacy provider */
+#if !MC_OSSL_LIBRESSL
 static OSSL_LIB_CTX*  gMcOsslLegacyCtx = NULL;
 static OSSL_PROVIDER* gMcOsslLegacyProv = NULL;
-static EVP_CIPHER*    gMcOsslRc4 = NULL;
+#endif
+static const EVP_CIPHER* gMcOsslRc4 = NULL;
 
 /*
 ** Symmetric cipher in place, in one call; returns 0 on success
@@ -163,6 +189,15 @@ chacha20_xor(void* buffer, size_t n, const uint8_t key[32], const uint8_t nonce[
 
 SQLITE_PRIVATE void
 poly1305(const uint8_t* msg, size_t n, const uint8_t key[32], uint8_t tag[16])
+#if MC_OSSL_LIBRESSL
+{
+  poly1305_context ctx;
+  CRYPTO_poly1305_init(&ctx, key);
+  CRYPTO_poly1305_update(&ctx, msg, n);
+  CRYPTO_poly1305_finish(&ctx, tag);
+  sqlite3mcSecureZeroMemory(&ctx, sizeof(ctx));
+}
+#else
 {
   int ok = 0;
   size_t outl = 0;
@@ -178,6 +213,7 @@ poly1305(const uint8_t* msg, size_t n, const uint8_t key[32], uint8_t tag[16])
   if (mac != gMcOsslPoly1305) EVP_MAC_free(mac);
   if (!ok) mcCryptoFatal();
 }
+#endif
 
 #endif
 
@@ -299,6 +335,22 @@ fastpbkdf2_hmac_sha512(const uint8_t* pw, size_t npw, const uint8_t* salt, size_
 SQLITE_PRIVATE void
 sqlcipher_hmac(int algorithm, unsigned char* key, int nkey, unsigned char* in, int in_sz,
                unsigned char* in2, int in2_sz, unsigned char* out)
+#if MC_OSSL_LIBRESSL
+{
+  int ok = 0;
+  const EVP_MD* md = mcOsslSqlCipherMd(algorithm);
+  HMAC_CTX* ctx = HMAC_CTX_new();
+  if (ctx != NULL)
+  {
+    ok = HMAC_Init_ex(ctx, key, nkey, md, NULL) == 1 &&
+         HMAC_Update(ctx, in, (size_t) in_sz) == 1 &&
+         (in2 == NULL || HMAC_Update(ctx, in2, (size_t) in2_sz) == 1) &&
+         HMAC_Final(ctx, out, NULL) == 1;
+  }
+  HMAC_CTX_free(ctx);   /* erases the context */
+  if (!ok) mcCryptoFatal();
+}
+#else
 {
   int ok = 0;
   size_t outl = 0;
@@ -319,6 +371,7 @@ sqlcipher_hmac(int algorithm, unsigned char* key, int nkey, unsigned char* in, i
   if (mac != gMcOsslHmac) EVP_MAC_free(mac);
   if (!ok) mcCryptoFatal();
 }
+#endif
 
 #endif /* SHA */
 
@@ -348,9 +401,13 @@ static int
 mcOsslRc4Load(void)
 {
   if (gMcOsslRc4 != NULL) return 1;
+#if MC_OSSL_LIBRESSL
+  gMcOsslRc4 = EVP_rc4();   /* RC4 is part of LibreSSL's libcrypto */
+#else
   gMcOsslLegacyCtx = OSSL_LIB_CTX_new();
   if (gMcOsslLegacyCtx != NULL) gMcOsslLegacyProv = OSSL_PROVIDER_load(gMcOsslLegacyCtx, "legacy");
   if (gMcOsslLegacyProv != NULL) gMcOsslRc4 = EVP_CIPHER_fetch(gMcOsslLegacyCtx, "RC4", NULL);
+#endif
   return gMcOsslRc4 != NULL;
 }
 
@@ -442,6 +499,9 @@ static int
 mcOpensslInit(void)
 {
   int ok = 1;
+#if MC_OSSL_LIBRESSL
+  /* Nothing to fetch: the functions use EVP_aes_128_cbc() etc. directly */
+#else
 #if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_AES, OPENSSL)
   ok = ok && (gMcOsslAes128Cbc = EVP_CIPHER_fetch(NULL, "AES-128-CBC", NULL)) != NULL;
   ok = ok && (gMcOsslAes256Cbc = EVP_CIPHER_fetch(NULL, "AES-256-CBC", NULL)) != NULL;
@@ -457,6 +517,7 @@ mcOpensslInit(void)
 #if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_SHA, OPENSSL)
   ok = ok && (gMcOsslHmac = EVP_MAC_fetch(NULL, OSSL_MAC_NAME_HMAC, NULL)) != NULL;
 #endif
+#endif /* MC_OSSL_LIBRESSL */
 #if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_RC4, OPENSSL)
   ok = ok && mcOsslRc4Load();
 #endif
@@ -479,9 +540,13 @@ mcOpensslShutdown(void)
   EVP_CIPHER_free(gMcOsslChaCha20);  gMcOsslChaCha20 = NULL;
   EVP_MAC_free(gMcOsslPoly1305);     gMcOsslPoly1305 = NULL;
   EVP_MAC_free(gMcOsslHmac);         gMcOsslHmac = NULL;
-  EVP_CIPHER_free(gMcOsslRc4);       gMcOsslRc4 = NULL;
+#if MC_OSSL_LIBRESSL
+  gMcOsslRc4 = NULL;
+#else
+  EVP_CIPHER_free((EVP_CIPHER*) gMcOsslRc4); gMcOsslRc4 = NULL;
   if (gMcOsslLegacyProv != NULL) OSSL_PROVIDER_unload(gMcOsslLegacyProv);
   gMcOsslLegacyProv = NULL;
   OSSL_LIB_CTX_free(gMcOsslLegacyCtx);
   gMcOsslLegacyCtx = NULL;
+#endif
 }

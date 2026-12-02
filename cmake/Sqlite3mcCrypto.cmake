@@ -127,6 +127,35 @@ foreach(_lib IN LISTS _mc_used_libs)
         set(_mc_version_openssl ${OPENSSL_VERSION})
       endif()
     endif()
+    if(NOT _mc_found_openssl)
+      # LibreSSL of OpenBSD reports the version 2.0.0 (in libcrypto.pc and
+      # opensslv.h) for compatibility: accept it below if it is LibreSSL
+      find_package(OpenSSL COMPONENTS Crypto)
+      if(OpenSSL_FOUND)
+        list(APPEND SQLITE3MC_CRYPTO_INCLUDE_DIRS ${OPENSSL_INCLUDE_DIR})
+        list(APPEND SQLITE3MC_CRYPTO_LIBRARIES ${OPENSSL_CRYPTO_LIBRARY})
+        list(APPEND SQLITE3MC_PC_LIBS_PRIVATE -lcrypto)
+        set(_mc_found_openssl ON)
+        set(_mc_version_openssl ${OPENSSL_VERSION})
+      endif()
+    endif()
+    # LibreSSL (libcrypto.pc versions 2.x to 4.x, all named libcrypto) has
+    # the OpenSSL 1.1 interface, which crypto_openssl.c supports separately
+    # from LibreSSL 3.5 on (it fails to compile with older ones). It has no
+    # Argon2: its version is set to 0 for the Argon2 test below. Anything
+    # else older than OpenSSL 3.0 is not accepted.
+    if(_mc_found_openssl)
+      include(CheckSymbolExists)
+      set(CMAKE_REQUIRED_INCLUDES ${SQLITE3MC_CRYPTO_INCLUDE_DIRS})
+      check_symbol_exists(LIBRESSL_VERSION_NUMBER "openssl/opensslv.h" SQLITE3MC_OPENSSL_IS_LIBRESSL)
+      unset(CMAKE_REQUIRED_INCLUDES)
+      if(SQLITE3MC_OPENSSL_IS_LIBRESSL)
+        set(_mc_version_openssl 0)
+        message(STATUS "OpenSSL backend: LibreSSL (OpenSSL 1.1 interface; no Argon2)")
+      elseif(_mc_version_openssl VERSION_LESS "3.0")
+        set(_mc_found_openssl OFF)
+      endif()
+    endif()
   elseif(_lib STREQUAL "sodium")
     _mc_find_pkg(sodium "libsodium>=1.0.18")
   elseif(_lib STREQUAL "nettle")

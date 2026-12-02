@@ -214,14 +214,31 @@ for mc_lib in $mc_used_libs; do
     test "x$mc_lib" = xopenssl && mc_openssl_version=`$PKG_CONFIG --modversion libcrypto`
   elif test "x$mc_lib" = xopenssl; then
     AC_MSG_RESULT([no, trying -lcrypto])
-    AC_CHECK_LIB([crypto], [EVP_CIPHER_fetch],
+    dnl LibreSSL (OpenBSD) has the OpenSSL 1.1 interface: no EVP_CIPHER_fetch
+    AC_CHECK_DECL([LIBRESSL_VERSION_NUMBER], [mc_libressl=yes], [mc_libressl=no],
+      [[#include <openssl/opensslv.h>]])
+    AS_IF([test "x$mc_libressl" = xyes],
+      [AC_CHECK_LIB([crypto], [EVP_EncryptInit_ex], [mc_have_crypto=yes], [mc_have_crypto=no])],
+      [AC_CHECK_LIB([crypto], [EVP_CIPHER_fetch], [mc_have_crypto=yes], [mc_have_crypto=no])])
+    AS_IF([test "x$mc_have_crypto" = xyes],
       [CRYPTO_LIBS="$CRYPTO_LIBS -lcrypto"; SQLITE3MC_PC_LIBS_PRIVATE="$SQLITE3MC_PC_LIBS_PRIVATE -lcrypto"],
-      [AC_MSG_ERROR([OpenSSL 3 (libcrypto) not found])])
-    AC_CHECK_DECL([OSSL_KDF_PARAM_ARGON2_LANES], [mc_openssl_version=3.2], [mc_openssl_version=3.0],
-      [[#include <openssl/core_names.h>]])
+      [AC_MSG_ERROR([OpenSSL 3 or LibreSSL (libcrypto) not found])])
+    AS_IF([test "x$mc_libressl" = xno],
+      [AC_CHECK_DECL([OSSL_KDF_PARAM_ARGON2_LANES], [mc_openssl_version=3.2], [mc_openssl_version=3.0],
+        [[#include <openssl/core_names.h>]])])
   else
     AC_MSG_RESULT([no])
     AC_MSG_ERROR([crypto library $mc_module not found (install its development package and pkg-config)])
+  fi
+  dnl LibreSSL also installs libcrypto.pc (versions 2.x to 4.x). The backend
+  dnl supports its OpenSSL 1.1 interface separately (LibreSSL 3.5 or later);
+  dnl it has no Argon2, so its version counts as 0 for the Argon2 test below.
+  if test "x$mc_lib" = xopenssl; then
+    mc_save_CPPFLAGS="$CPPFLAGS"
+    CPPFLAGS="$CPPFLAGS $CRYPTO_CFLAGS"
+    AC_CHECK_DECL([LIBRESSL_VERSION_NUMBER], [mc_openssl_version=0], [],
+      [[#include <openssl/opensslv.h>]])
+    CPPFLAGS="$mc_save_CPPFLAGS"
   fi
 done
 
