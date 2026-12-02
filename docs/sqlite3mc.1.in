@@ -1,0 +1,115 @@
+.\" Manual page of the SQLite3 Multiple Ciphers shell.
+.\" The build systems replace @SQLITE3MC_SHELL_NAME@ by the installed name of the
+.\" shell (sqlite3mc in the distribution packages) and @SQLITE3MC_VERSION@.
+.\" License: MIT, as the rest of SQLite3 Multiple Ciphers.
+.TH @SQLITE3MC_SHELL_NAME_UPPER@ 1 "" "SQLite3 Multiple Ciphers @SQLITE3MC_VERSION@" "User Commands"
+.SH NAME
+@SQLITE3MC_SHELL_NAME@ \- command line shell for SQLite databases, with encryption
+.SH SYNOPSIS
+.B @SQLITE3MC_SHELL_NAME@
+.RI [ options ]
+.RI [ databasefile
+.RI [ SQL ...]]
+.SH DESCRIPTION
+.B @SQLITE3MC_SHELL_NAME@
+is the command line shell of SQLite (the program that is usually installed as
+.BR sqlite3 ),
+built with SQLite3 Multiple Ciphers: it reads and writes encrypted
+databases with any of the cipher schemes that SQLite3 Multiple Ciphers supports
+(ChaCha20-Poly1305, AES-128-CBC and AES-256-CBC as in wxSQLite3, SQLCipher
+versions 1 to 4, System.Data.SQLite RC4, Ascon-128, AEGIS and AES-256-GCM),
+as well as ordinary unencrypted SQLite databases.
+.PP
+All options, dot-commands and SQL of
+.BR sqlite3 (1)
+work unchanged; run
+.B @SQLITE3MC_SHELL_NAME@ \-help
+for the list of options and
+.B .help
+inside the shell for the list of dot-commands.
+Like
+.BR sqlite3 ,
+the shell reads
+.I ~/.sqliterc
+at start-up unless
+.B \-noinit
+is given.
+.SH ENCRYPTION
+A database is encrypted with a passphrase given by the
+.B key
+pragma as the first statement after the database is opened.
+Without a key, a database is read and written unencrypted.
+.TP
+.B PRAGMA cipher = \(aq\fIscheme\fP\(aq;
+selects the cipher scheme for databases that are opened or created
+afterwards (default: chacha20).
+Each scheme has further parameters, for example
+.BR "PRAGMA legacy = 4;"
+with the sqlcipher scheme for databases of SQLCipher 4.
+.TP
+.B PRAGMA key = \(aq\fIpassphrase\fP\(aq;
+sets the passphrase of the main database.
+.B PRAGMA hexkey = \(aq\fIhex\fP\(aq;
+gives it as hexadecimal digits.
+.TP
+.B PRAGMA rekey = \(aq\fIpassphrase\fP\(aq;
+re-encrypts the database with a new passphrase (an empty passphrase decrypts it).
+.TP
+.B ATTACH \(aq\fIfile\fP\(aq AS \fIname\fP KEY \(aq\fIpassphrase\fP\(aq;
+attaches another encrypted database.
+.PP
+The same settings can be given as URI parameters of the database file name,
+for example
+.PP
+.RS
+.nf
+@SQLITE3MC_SHELL_NAME@ \(aqfile:secret.db?cipher=sqlcipher&legacy=4&key=passphrase\(aq
+.fi
+.RE
+.PP
+A passphrase on the command line is visible to other users of the system
+(in the process list) and is stored in the shell history; prefer entering
+.B PRAGMA key
+interactively, or with
+.B \-cmd
+from a protected script.
+.PP
+.B PRAGMA mc_crypto_info;
+shows which implementation (the bundled code or a crypto library of the system)
+each cryptographic primitive uses.
+.SH EXAMPLES
+Create an encrypted database and read it again:
+.PP
+.RS
+.nf
+$ @SQLITE3MC_SHELL_NAME@ secret.db
+sqlite> PRAGMA key = \(aqcorrect horse battery staple\(aq;
+ok
+sqlite> CREATE TABLE t(x);
+sqlite> INSERT INTO t VALUES (\(aqhello\(aq);
+sqlite> .quit
+$ @SQLITE3MC_SHELL_NAME@ secret.db "PRAGMA key = \(aqcorrect horse battery staple\(aq" "SELECT * FROM t"
+ok
+hello
+.fi
+.RE
+.PP
+Open a SQLCipher 4 database:
+.PP
+.RS
+.nf
+sqlite> PRAGMA cipher = \(aqsqlcipher\(aq;
+sqlite> PRAGMA legacy = 4;
+sqlite> PRAGMA key = \(aqpassphrase\(aq;
+ok
+sqlite> SELECT count(*) FROM sqlite_schema;
+.fi
+.RE
+.SH SEE ALSO
+.BR sqlite3 (1)
+.PP
+The documentation of the cipher schemes and their parameters:
+.I https://utelle.github.io/SQLite3MultipleCiphers/
+.PP
+The documentation of SQLite and its shell:
+.I https://sqlite.org/cli.html

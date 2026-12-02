@@ -22,6 +22,15 @@ set(_SQLITE3MC_REQUIRE_ZLIB OFF)
 OPTION(SQLITE3MC_STATIC_RUNTIME_LINK "Link the c++ runtime statically" OFF)
 OPTION(SQLITE3MC_STATIC "Build SQLITE3MC as a static library" OFF)
 OPTION(SQLITE3MC_BUILD_SHELL "Builds the SQLITE3MC Shell" ON)
+# Installed name of the shell (and of its manual page). Distribution packages
+# use "sqlite3mc", which does not clash with the sqlite3 shell of the system.
+set(SQLITE3MC_SHELL_NAME "sqlite3mc_shell" CACHE STRING "File name of the shell executable")
+# Command line editing in the shell, as the autoconf build offers it:
+# none, readline (GNU readline, or libedit's readline/readline.h) or editline
+# (libedit with editline/readline.h). The header and library can be given
+# with SQLITE3MC_LINE_EDITING_INCLUDE_DIR and SQLITE3MC_LINE_EDITING_LIBRARY.
+set(SQLITE3MC_SHELL_LINE_EDITING "none" CACHE STRING "Line editing in the shell: none, readline, editline")
+set_property(CACHE SQLITE3MC_SHELL_LINE_EDITING PROPERTY STRINGS none readline editline)
 OPTION(SQLITE3MC_WITH_ICU "Builds SQLITE3MC with the ICU library. Will use the FindICU function to locate the library. (https://cmake.org/cmake/help/latest/module/FindICU.html)" OFF)
 
 OPTION(SQLITE_ENABLE_DEBUG "Enable SQLite debugging" OFF)
@@ -275,6 +284,28 @@ set(SQLITE3MC_DLL_DEFINITIONS )
 
 set(SQLITE3MC_SHELL_SYSTEM_LINKS )
 
+set(SQLITE3MC_SHELL_LINE_EDITING_DEFINITIONS )
+set(SQLITE3MC_SHELL_LINE_EDITING_INCLUDEDIRS )
+if(SQLITE3MC_BUILD_SHELL AND NOT SQLITE3MC_SHELL_LINE_EDITING STREQUAL "none")
+  if(SQLITE3MC_SHELL_LINE_EDITING STREQUAL "readline")
+    find_path(SQLITE3MC_LINE_EDITING_INCLUDE_DIR readline/readline.h)
+    find_library(SQLITE3MC_LINE_EDITING_LIBRARY NAMES readline edit)
+    set(SQLITE3MC_SHELL_LINE_EDITING_DEFINITIONS HAVE_READLINE=1)
+  elseif(SQLITE3MC_SHELL_LINE_EDITING STREQUAL "editline")
+    find_path(SQLITE3MC_LINE_EDITING_INCLUDE_DIR editline/readline.h)
+    find_library(SQLITE3MC_LINE_EDITING_LIBRARY NAMES edit)
+    set(SQLITE3MC_SHELL_LINE_EDITING_DEFINITIONS HAVE_EDITLINE=1)
+  else()
+    message(FATAL_ERROR "SQLITE3MC_SHELL_LINE_EDITING=${SQLITE3MC_SHELL_LINE_EDITING}: use none, readline or editline")
+  endif()
+  if(NOT SQLITE3MC_LINE_EDITING_INCLUDE_DIR OR NOT SQLITE3MC_LINE_EDITING_LIBRARY)
+    message(FATAL_ERROR "SQLITE3MC_SHELL_LINE_EDITING=${SQLITE3MC_SHELL_LINE_EDITING}: header or library not found")
+  endif()
+  list(APPEND SQLITE3MC_SHELL_SYSTEM_LINKS ${SQLITE3MC_LINE_EDITING_LIBRARY})
+  set(SQLITE3MC_SHELL_LINE_EDITING_INCLUDEDIRS ${SQLITE3MC_LINE_EDITING_INCLUDE_DIR})
+  message(STATUS "Shell line editing: ${SQLITE3MC_SHELL_LINE_EDITING} (${SQLITE3MC_LINE_EDITING_LIBRARY})")
+endif()
+
 if(MSVC)
   set(SQLITE3MC_DLL_DEFINITIONS
     _USRDLL
@@ -460,13 +491,16 @@ if(SQLITE3MC_BUILD_SHELL)
   add_executable(${SQLITE3MC_SHELL_TARGET}
     ${SQLITE3MC_SHELL_SRCS}
   )
+  set_target_properties(${SQLITE3MC_SHELL_TARGET} PROPERTIES OUTPUT_NAME ${SQLITE3MC_SHELL_NAME})
   target_include_directories(${SQLITE3MC_SHELL_TARGET} PRIVATE
     ${SQLITE3MC_INCLUDEDIRS}
+    ${SQLITE3MC_SHELL_LINE_EDITING_INCLUDEDIRS}
   )
   target_compile_definitions(${SQLITE3MC_SHELL_TARGET} PRIVATE
     ${_DEFAULT_DEFINITIONS}
     ${SQLITE3MC_BASE_DEFINITIONS}
     ${SQLITE3MC_SHELL_DEFINITIONS}
+    ${SQLITE3MC_SHELL_LINE_EDITING_DEFINITIONS}
   )
   target_link_libraries(${SQLITE3MC_SHELL_TARGET} PRIVATE
     ${SQLITE3MC_SHELL_SYSTEM_LINKS}
@@ -505,4 +539,13 @@ if(SQLITE3MC_BUILD_SHELL)
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
+
+  # Manual page of the shell, named after the installed shell
+  if(UNIX)
+    string(TOUPPER "${SQLITE3MC_SHELL_NAME}" SQLITE3MC_SHELL_NAME_UPPER)
+    configure_file(docs/sqlite3mc.1.in ${CMAKE_CURRENT_BINARY_DIR}/${SQLITE3MC_SHELL_NAME}.1 @ONLY)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${SQLITE3MC_SHELL_NAME}.1
+      DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+    )
+  endif()
 endif()
