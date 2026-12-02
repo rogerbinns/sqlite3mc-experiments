@@ -1120,7 +1120,15 @@ static int mcIoSectorSize(sqlite3_file* pFile)
 static int mcIoDeviceCharacteristics(sqlite3_file* pFile)
 {
   int dc = REALFILE(pFile)->pMethods->xDeviceCharacteristics(REALFILE(pFile));
-  /* Mask ATOMIC capabilities, because the main journal isn't written in the expected way anymore */
+  /*
+  ** Mask the ATOMIC capabilities. They were masked because the VFS could not
+  ** encrypt the journal when SQLite wrote it in atomic-write mode; the pager now
+  ** encrypts journal records before they are written, but the atomic-write
+  ** builds (SQLITE_ENABLE_ATOMIC_WRITE, SQLITE_ENABLE_BATCH_ATOMIC_WRITE, refused
+  ** in sqlite3mc.c) have not been tested with it yet, so the mask stays. For the
+  ** temporary files encrypted here it is needed in any case: their blocks do
+  ** not line up with the sectors of the file.
+  */
   dc &= ~MC_IOCAP_ATOMIC_ALL;
 #ifdef SQLITE_IOCAP_BATCH_ATOMIC
   dc &= ~SQLITE_IOCAP_BATCH_ATOMIC;
