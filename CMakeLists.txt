@@ -486,6 +486,81 @@ set(SQLITE3MC_LIBNAME "${SQLITE3MC_TARGET}")
 configure_file(sqlite3mc.pc.in ${CMAKE_CURRENT_BINARY_DIR}/sqlite3mc.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/sqlite3mc.pc DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
+# Tests (SQLITE3MC_BUILD_TESTS=ON, then "ctest"): the test programs of the CI
+# (test/*.c; each includes the amalgamation and is built with the options of
+# the shell, as in Makefile.am) and the SQL scripts, run by the shell.
+# The tests use the same crypto configuration as the library, so a package
+# build checks the crypto libraries it links with. threadtest is labelled
+# "flaky": it fails intermittently (a race in the test, see
+# docs/distro-packaging.md), so packages run "ctest -LE flaky".
+option(SQLITE3MC_BUILD_TESTS "Build the test programs and register them with CTest" OFF)
+if(SQLITE3MC_BUILD_TESTS)
+  enable_testing()
+  set(_mc_test_programs
+    cryptotest aestest rekeytest vfsstacktest tempfiletest zeropagetest oomtest crashtest threadtest
+  )
+  foreach(_t IN LISTS _mc_test_programs)
+    add_executable(${_t} test/${_t}.c)
+    target_include_directories(${_t} PRIVATE ${SQLITE3MC_INCLUDEDIRS})
+    target_compile_definitions(${_t} PRIVATE
+      ${_DEFAULT_DEFINITIONS}
+      ${SQLITE3MC_BASE_DEFINITIONS}
+      ${SQLITE3MC_SHELL_DEFINITIONS}
+    )
+    target_link_libraries(${_t} PRIVATE ${SQLITE3MC_LINK_LIBRARIES})
+    if(ZLIB_FOUND)
+      target_include_directories(${_t} PRIVATE ${ZLIB_INCLUDE_DIRS})
+      target_link_libraries(${_t} PRIVATE ${ZLIB_LIBRARIES})
+    endif()
+  endforeach()
+
+  # _mc_add_test(<name> <program target> [<arguments separated by |>] [TESTDATA])
+  # Each test runs in an empty directory test-work/<name> of the build tree
+  # (cmake/Sqlite3mcRunTest.cmake); with TESTDATA, the test databases of
+  # test/ are copied to test-work/<name>/test first.
+  function(_mc_add_test _name _program)
+    set(_args "")
+    set(_data "")
+    foreach(_a IN LISTS ARGN)
+      if(_a STREQUAL "TESTDATA")
+        set(_data "-DTESTDATA=${CMAKE_CURRENT_SOURCE_DIR}/test")
+      else()
+        set(_args "${_a}")
+      endif()
+    endforeach()
+    add_test(NAME ${_name}
+      COMMAND ${CMAKE_COMMAND}
+        "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/test-work/${_name}"
+        "-DPROGRAM=$<TARGET_FILE:${_program}>"
+        "-DARGS=${_args}" ${_data}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Sqlite3mcRunTest.cmake)
+  endfunction()
+
+  foreach(_t cryptotest aestest rekeytest vfsstacktest zeropagetest oomtest crashtest threadtest)
+    _mc_add_test(${_t} ${_t})
+  endforeach()
+  # tempfiletest: the four runs of the CI
+  _mc_add_test(tempfiletest-plain  tempfiletest "20000")
+  _mc_add_test(tempfiletest-faults tempfiletest "20000|1|faults")
+  _mc_add_test(tempfiletest-db4096 tempfiletest "20000|1|db4096")
+  _mc_add_test(tempfiletest-chunk  tempfiletest "20000|1|chunk|faults")
+  set_tests_properties(threadtest PROPERTIES LABELS flaky)
+
+  # The SQL scripts of the CI, run by the shell (test3, test4 and
+  # sqlciphertest open the databases in test/)
+  if(SQLITE3MC_BUILD_SHELL)
+    set(_mc_sql ${CMAKE_CURRENT_SOURCE_DIR}/test)
+    _mc_add_test(sql-test1 ${SQLITE3MC_SHELL_TARGET} "t1.db3|.read '${_mc_sql}/test1.sql'")
+    _mc_add_test(sql-test2 ${SQLITE3MC_SHELL_TARGET} "t2.db3|.read '${_mc_sql}/test2.sql'")
+    _mc_add_test(sql-test3 ${SQLITE3MC_SHELL_TARGET}
+      "test/persons-aegis-testkey.db3|.read '${_mc_sql}/test3.sql'" TESTDATA)
+    _mc_add_test(sql-test4 ${SQLITE3MC_SHELL_TARGET}
+      "test/persons-ascon128-testkey.db3|.read '${_mc_sql}/test4.sql'" TESTDATA)
+    _mc_add_test(sql-sqlciphertest ${SQLITE3MC_SHELL_TARGET}
+      "dummy.db3|.read '${_mc_sql}/sqlciphertest.sql'" TESTDATA)
+  endif()
+endif()
+
 # Shell Executable project
 if(SQLITE3MC_BUILD_SHELL)
   add_executable(${SQLITE3MC_SHELL_TARGET}
