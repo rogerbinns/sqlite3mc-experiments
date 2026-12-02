@@ -55,7 +55,7 @@ VIS := -fvisibility=hidden -DSQLITE_API='__attribute__((visibility("default")))'
 
 .PHONY: all windows check-abi install clean
 
-all: $(BUILDDIR)/$(LIBNAME) $(BUILDDIR)/sqlite3mc-run
+all: $(BUILDDIR)/$(LIBNAME) $(BUILDDIR)/sqlite3mc-run $(if $(filter Darwin,$(OS)),,desktop)
 
 $(BUILDDIR):
 	mkdir -p $@
@@ -79,6 +79,18 @@ endif
 $(BUILDDIR)/sqlite3mc-run: sqlite3mc-run.in | $(BUILDDIR)
 	sed -e 's|@VERSION@|$(VERSION)|' -e 's|@LIBDIR@|$(PREFIX)/lib/sqlite3mc-run|' $< > $@
 	chmod +x $@
+
+# ------------------------------------------------------------------ freedesktop (Linux, BSD)
+# sqlite3mc-run-gui (chooser, menu entries) and its menu entry and icon
+.PHONY: desktop
+desktop: $(BUILDDIR)/sqlite3mc-run-gui $(BUILDDIR)/sqlite3mc-run.desktop
+
+$(BUILDDIR)/sqlite3mc-run-gui: sqlite3mc-run-gui.in | $(BUILDDIR)
+	sed -e 's|@VERSION@|$(VERSION)|' $< > $@
+	chmod +x $@
+
+$(BUILDDIR)/sqlite3mc-run.desktop: desktop/sqlite3mc-run.desktop.in | $(BUILDDIR)
+	sed -e 's|@BINDIR@|$(PREFIX)/bin|' $< > $@
 
 # ------------------------------------------------------------------ Windows (mingw-w64)
 WINDIR := $(BUILDDIR)/win
@@ -127,6 +139,13 @@ ifeq ($(OS),Darwin)
 endif
 	install -m 755 $(BUILDDIR)/sqlite3mc-run $(DESTDIR)$(PREFIX)/bin/
 	install -m 644 sqlite3mc-run.1 $(DESTDIR)$(PREFIX)/share/man/man1/
+ifneq ($(OS),Darwin)
+	install -d $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
+	install -m 755 $(BUILDDIR)/sqlite3mc-run-gui $(DESTDIR)$(PREFIX)/bin/
+	install -m 644 $(BUILDDIR)/sqlite3mc-run.desktop $(DESTDIR)$(PREFIX)/share/applications/
+	install -m 644 desktop/sqlite3mc-run.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/
+	-command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database $(DESTDIR)$(PREFIX)/share/applications
+endif
 
 clean:
 	rm -rf $(BUILDDIR)

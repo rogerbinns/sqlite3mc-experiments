@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Run with encryption
+GenericName=Encrypted databases
+Comment=Run a program with encrypted SQLite databases (SQLite3 Multiple Ciphers)
+Exec=@BINDIR@/sqlite3mc-run-gui %F
+Icon=sqlite3mc-run
+Terminal=false
+Categories=Utility;Security;
+Keywords=encryption;sqlite;database;password;
+MimeType=application/x-executable;application/x-pie-executable;application/x-sharedlib;application/x-shellscript;application/x-desktop;
+StartupNotify=false

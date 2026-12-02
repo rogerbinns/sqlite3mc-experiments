@@ -1,0 +1,4 @@
+# Linters for the desktop and macOS files: desktop-file-validate, shellcheck, plistutil
+FROM docker.io/library/debian:sid
+RUN apt-get update && apt-get install -y --no-install-recommends desktop-file-utils shellcheck libplist-utils python3 \
+    && rm -rf /var/lib/apt/lists/*
