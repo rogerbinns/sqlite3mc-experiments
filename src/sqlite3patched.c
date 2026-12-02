@@ -63510,7 +63510,10 @@ static int pager_write_pagelist(Pager *pPager, PgHdr *pList){
       assert( (pList->flags&PGHDR_NEED_SYNC)==0 );
       if( pList->pgno==1 ) pager_write_changecounter(pList);
 
-      pData = pList->pData;
+      /* sqlite3mc: write the encrypted page
+      ** (3.31: CODEC2(pPager, pList->pData, pgno, 6, return SQLITE_NOMEM_BKPT, pData)) */
+      pData = sqlite3mcPagerEncrypt(pPager, pList->pData, pgno, SQLITE3MC_ENCRYPT_DB, &rc);
+      if( pData==0 ) return rc;
 
       /* Write out the page data. */
       rc = sqlite3OsWrite(pPager->fd, pData, pPager->pageSize, offset);

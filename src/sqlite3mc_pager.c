@@ -97,3 +97,52 @@ SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg)
   }
   return rc;
 }
+
+/*
+** Encrypt a page image for writing it (3.31: CODEC2, which also returned an
+** encrypted copy).
+**
+**   SQLITE3MC_ENCRYPT_DB       for the database file or a WAL frame: encrypted
+**                              with the write cipher (3.31: mode 6)
+**   SQLITE3MC_ENCRYPT_JOURNAL  for the rollback journal: encrypted with the read
+**                              cipher (3.31: mode 7). The journal keeps the
+**                              content of the database file, which is encrypted
+**                              with the read cipher; the two ciphers differ only
+**                              while the database is rekeyed.
+**
+** The page is encrypted with its page number in the database, also in the
+** journal and the WAL. Pages are therefore copied between these files as they
+** are: a checkpoint and a rollback need neither the key nor the plaintext.
+**
+** Returns the image to write: pData itself if the database is not encrypted
+** (or the cipher in question is not set, as when encrypting a plaintext or
+** decrypting an encrypted database), otherwise an encrypted copy in the codec's
+** page buffer, valid until the next call for this database. pData, the page in
+** the cache, is not changed. On failure returns NULL and sets *pRc.
+*/
+SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno, int eTarget, int* pRc)
+{
+  Codec* codec = mcPagerCodec(pPager);
+  int useWriteCipher = (eTarget == SQLITE3MC_ENCRYPT_DB);
+  unsigned char* buffer;
+  int rc;
+
+  assert(eTarget == SQLITE3MC_ENCRYPT_DB || eTarget == SQLITE3MC_ENCRYPT_JOURNAL);
+  if (codec == NULL)
+  {
+    return pData;
+  }
+  if (useWriteCipher ? !sqlite3mcHasWriteCipher(codec) : !sqlite3mcHasReadCipher(codec))
+  {
+    return pData;
+  }
+  buffer = sqlite3mcGetPageBuffer(codec);
+  memcpy(buffer, pData, pPager->pageSize);
+  rc = sqlite3mcEncrypt(codec, (int) pgno, buffer, (int) pPager->pageSize, useWriteCipher);
+  if (rc != SQLITE_OK)
+  {
+    *pRc = rc;
+    return NULL;
+  }
+  return buffer;
+}

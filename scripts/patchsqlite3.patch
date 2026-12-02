@@ -110,7 +110,19 @@ To change an edit, or to bring the patch to a new SQLite version:
    assert( !pPager->aSavepoint && !pPager->pInJournal );
    assert( !isOpen(pPager->jfd) && !isOpen(pPager->sjfd) );
  
-@@ -63541,6 +63563,7 @@
+@@ -63488,7 +63510,10 @@
+       assert( (pList->flags&PGHDR_NEED_SYNC)==0 );
+       if( pList->pgno==1 ) pager_write_changecounter(pList);
+ 
+-      pData = pList->pData;
++      /* sqlite3mc: write the encrypted page
++      ** (3.31: CODEC2(pPager, pList->pData, pgno, 6, return SQLITE_NOMEM_BKPT, pData)) */
++      pData = sqlite3mcPagerEncrypt(pPager, pList->pData, pgno, SQLITE3MC_ENCRYPT_DB, &rc);
++      if( pData==0 ) return rc;
+ 
+       /* Write out the page data. */
+       rc = sqlite3OsWrite(pPager->fd, pData, pPager->pageSize, offset);
+@@ -63541,6 +63566,7 @@
        nStmtSpill = -1;
      }
      rc = sqlite3JournalOpen(pPager->pVfs, 0, pPager->sjfd, flags, nStmtSpill);
@@ -118,7 +130,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    }
    return rc;
  }
-@@ -64892,6 +64915,7 @@
+@@ -64892,6 +64918,7 @@
            rc = sqlite3JournalOpen (
                pVfs, pPager->zJournal, pPager->jfd, flags, nSpill
            );
@@ -126,7 +138,7 @@ To change an edit, or to bring the patch to a new SQLite version:
          }
        }
        assert( rc!=SQLITE_OK || isOpen(pPager->jfd) );
-@@ -70927,7 +70951,7 @@
+@@ -70927,7 +70954,7 @@
    int rc;                         /* Result code from subfunctions */
    void *pData;                    /* Data actually written */
    u8 aFrame[WAL_FRAME_HDRSIZE];   /* Buffer to assemble frame-header in */
@@ -135,7 +147,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    walEncodeFrame(p->pWal, pPage->pgno, nTruncate, pData, aFrame);
    rc = walWriteToLog(p, aFrame, sizeof(aFrame), iOffset);
    if( rc ) return rc;
-@@ -71112,7 +71136,7 @@
+@@ -71112,7 +71139,7 @@
          if( pWal->iReCksum==0 || iWrite<pWal->iReCksum ){
            pWal->iReCksum = iWrite;
          }
@@ -144,7 +156,7 @@ To change an edit, or to bring the patch to a new SQLite version:
          rc = sqlite3OsWrite(pWal->pWalFd, pData, szPage, iOff);
          if( rc ) return rc;
          p->flags &= ~PGHDR_WAL_APPEND;
-@@ -72446,6 +72470,7 @@
+@@ -72446,6 +72473,7 @@
  
    sqlite3_mutex_enter(p->pBt->mutex);
    p->pBt->db = p->db;
@@ -152,7 +164,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    p->locked = 1;
  }
  
-@@ -72484,6 +72509,7 @@
+@@ -72484,6 +72512,7 @@
  ** subsequent Btrees that desire a lock.
  */
  SQLITE_PRIVATE void sqlite3BtreeEnter(Btree *p){
@@ -160,7 +172,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    /* Some basic sanity checking on the Btree.  The list of Btrees
    ** connected by pNext and pPrev should be in sorted order by
    ** Btree.pBt value. All elements of the list should belong to
-@@ -72690,6 +72716,7 @@
+@@ -72690,6 +72719,7 @@
  */
  
  SQLITE_PRIVATE void sqlite3BtreeEnter(Btree *p){
@@ -168,7 +180,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    p->pBt->db = p->db;
  }
  SQLITE_PRIVATE void sqlite3BtreeEnterAll(sqlite3 *db){
-@@ -72698,6 +72725,7 @@
+@@ -72698,6 +72728,7 @@
      Btree *p = db->aDb[i].pBt;
      if( p ){
        p->pBt->db = p->db;
@@ -176,7 +188,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      }
    }
  }
-@@ -84552,6 +84580,14 @@
+@@ -84552,6 +84583,14 @@
    sqlite3_mutex_enter(pSrcDb->mutex);
    sqlite3_mutex_enter(pDestDb->mutex);
  
@@ -191,7 +203,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( pSrcDb==pDestDb ){
      sqlite3ErrorWithMsg(
          pDestDb, SQLITE_ERROR, "source and destination must be distinct"
-@@ -107873,6 +107909,7 @@
+@@ -107873,6 +107912,7 @@
    );
    if( rc==SQLITE_OK ){
      i64 max = SQLITE_MAX_MMAP_SIZE;
@@ -199,7 +211,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      sqlite3OsFileControlHint(*ppFd, SQLITE_FCNTL_MMAP_SIZE, (void*)&max);
      if( nExtend>0 ){
        vdbeSorterExtendFile(db, *ppFd, nExtend);
-@@ -109866,6 +109903,7 @@
+@@ -109866,6 +109906,7 @@
    int flags;                      /* xOpen flags */
    sqlite3_vfs *pVfs;              /* The "real" underlying VFS */
    const char *zJournal;           /* Name of the journal file */
@@ -207,7 +219,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  };
  
  /*
-@@ -109939,6 +109977,7 @@
+@@ -109939,6 +109980,7 @@
    memset(p, 0, sizeof(MemJournal));
    rc = sqlite3OsOpen(copy.pVfs, copy.zJournal, pReal, copy.flags, 0);
    if( rc==SQLITE_OK ){
@@ -215,7 +227,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      int nChunk = copy.nChunkSize;
      i64 iOff = 0;
      FileChunk *pIter;
-@@ -126102,6 +126141,11 @@
+@@ -126102,6 +126144,11 @@
    if( rc==SQLITE_OK && pNew->zDbSName==0 ){
      rc = SQLITE_NOMEM_BKPT;
    }
@@ -227,7 +239,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    sqlite3_free_filename( zPath );
  
    /* If the file was opened successfully, read the schema for the new database.
-@@ -145808,7 +145852,7 @@
+@@ -145808,7 +145855,7 @@
    aFcntl[2] = zRight;
    aFcntl[3] = 0;
    db->busyHandler.nBusy = 0;
@@ -236,7 +248,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( rc==SQLITE_OK ){
      sqlite3VdbeSetNumCols(v, 1);
      sqlite3VdbeSetColName(v, 0, COLNAME_NAME, aFcntl[0], SQLITE_TRANSIENT);
-@@ -162403,6 +162447,15 @@
+@@ -162403,6 +162450,15 @@
    assert( strcmp(pDb->zDbSName,zDbVacuum)==0 );
    pTemp = pDb->pBt;
    nRes = sqlite3BtreeGetRequestedReserve(pMain);
@@ -252,7 +264,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    if( pOut ){
      sqlite3_file *id = sqlite3PagerFile(sqlite3BtreePager(pTemp));
      i64 sz = 0;
-@@ -188434,6 +188487,7 @@
+@@ -188434,6 +188490,7 @@
  #ifdef SQLITE_EXTRA_AUTOEXT
    SQLITE_EXTRA_AUTOEXT,
  #endif
@@ -260,7 +272,7 @@ To change an edit, or to bring the patch to a new SQLite version:
  };
  
  #ifndef SQLITE_AMALGAMATION
-@@ -188648,10 +188702,17 @@
+@@ -188648,10 +188705,17 @@
      if( rc==SQLITE_OK ){
        sqlite3PCacheBufferSetup( sqlite3GlobalConfig.pPage,
            sqlite3GlobalConfig.szPage, sqlite3GlobalConfig.nPage);
@@ -278,7 +290,7 @@ To change an edit, or to bring the patch to a new SQLite version:
        }
  #endif
      }
-@@ -188750,6 +188811,8 @@
+@@ -188750,6 +188814,8 @@
      void SQLITE_EXTRA_SHUTDOWN(void);
      SQLITE_EXTRA_SHUTDOWN();
  #endif
@@ -287,7 +299,7 @@ To change an edit, or to bring the patch to a new SQLite version:
      sqlite3_os_end();
      sqlite3_reset_auto_extension();
      sqlite3GlobalConfig.isInit = 0;
-@@ -191699,6 +191762,13 @@
+@@ -191699,6 +191765,13 @@
      flags &= ~SQLITE_OPEN_URI;
    }
  
@@ -301,7 +313,7 @@ To change an edit, or to bring the patch to a new SQLite version:
    *ppVfs = sqlite3_vfs_find(zVfs);
    if( *ppVfs==0 ){
      *pzErrMsg = sqlite3_mprintf("no such vfs: %s", zVfs);
-@@ -192093,6 +192163,11 @@
+@@ -192093,6 +192166,11 @@
      sqlite3GlobalConfig.xSqllog(pArg, db, zFilename, 0);
    }
  #endif

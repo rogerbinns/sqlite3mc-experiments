@@ -46,6 +46,14 @@ SQLITE_PRIVATE void sqlite3mcPagerClose(Pager* pPager);
 ** file or from a WAL frame.
 */
 SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg);
+
+/*
+** Writing a page: the pager and the WAL write the encrypted copy that
+** sqlite3mcPagerEncrypt() returns, instead of the page in the cache.
+*/
+#define SQLITE3MC_ENCRYPT_DB      6   /* database file or WAL frame (3.31: mode 6) */
+#define SQLITE3MC_ENCRYPT_JOURNAL 7   /* rollback journal record (3.31: mode 7) */
+SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno, int eTarget, int* pRc);
 SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 
