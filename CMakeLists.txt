@@ -289,6 +289,14 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Android")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mvaes")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mvaes")
   endif()
+elseif (UNIX)
+  # The BSDs, Solaris and other Unix systems: as Linux (libdl only where it exists)
+  list(APPEND SQLITE3MC_LINK_LIBRARIES
+    pthread
+    ${CMAKE_DL_LIBS}
+    m
+  )
+  set(SHARED_LIB_EXPORT_DEFINITION "__attribute__((visibility(\"default\")))")
 else()
   set(SHARED_LIB_EXPORT_DEFINITION "__declspec(dllexport)")
 endif()
