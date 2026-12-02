@@ -59,6 +59,12 @@ stage omit-series-init-begin 1 sed '/sqlite3_series_init(p->db, 0, 0);/i #ifndef
 stage omit-series-init-end 1 sed '/sqlite3_series_init(p->db, 0, 0);/a #endif'
 stage omit-regexp-init-begin 1 sed '/sqlite3_regexp_init(p->db, 0, 0);/i #ifndef SQLITE_OMIT_SHELL_REGEXP'
 stage omit-regexp-init-end 1 sed '/sqlite3_regexp_init(p->db, 0, 0);/a #endif'
+# .recover on an encrypted database: the recover extension learns the number of reserved bytes
+# per page only by inspecting the raw pages through a VFS wrapper. Pages are encrypted below the
+# pager, so that attempt fails with SQLITE_NOTADB and the extension retries without the wrapper
+# ("required for encrypted databases"), but then keeps nReserve = 0 and cuts payloads that
+# overflow wrongly (they are recovered empty). Take the value from the open database instead.
+stage recover-reserve-bytes 1 sed '/^          recoverExec(p, p->dbIn, "SELECT 1 FROM sqlite_schema");/a \          if( !bUseWrapper \&\& p->errCode==SQLITE_OK \&\& p->detected_pgsz==0 ){\n            int nRes = -1;  /* SQLite3 Multiple Ciphers: reserved bytes of an encrypted database */\n            sqlite3_file_control(p->dbIn, p->zDb, SQLITE_FCNTL_RESERVE_BYTES, \&nRes);\n            if( nRes>0 ) p->nReserve = nRes;\n          }'
 
 if [ "$NFAIL" -ne 0 ]; then
   die "$NFAIL of $NSTAGE patch stage(s) did not apply as expected; no output written"

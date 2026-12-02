@@ -24710,6 +24710,11 @@ static void recoverStep(sqlite3_recover *p){
           recoverExec(p, p->dbIn, "BEGIN");
           if( p->errCode==SQLITE_OK ) p->bCloseTransaction = 1;
           recoverExec(p, p->dbIn, "SELECT 1 FROM sqlite_schema");
+          if( !bUseWrapper && p->errCode==SQLITE_OK && p->detected_pgsz==0 ){
+            int nRes = -1;  /* SQLite3 Multiple Ciphers: reserved bytes of an encrypted database */
+            sqlite3_file_control(p->dbIn, p->zDb, SQLITE_FCNTL_RESERVE_BYTES, &nRes);
+            if( nRes>0 ) p->nReserve = nRes;
+          }
           recoverTransferSettings(p);
           recoverOpenRecovery(p);
           recoverCacheSchema(p);
