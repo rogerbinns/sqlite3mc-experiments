@@ -56,6 +56,41 @@ static int mcIsAllZero(const unsigned char* data, int n)
 }
 
 /*
+** sqlite3PagerBegin(): a write transaction starts. Remember the size of the
+** database, for the never-written pages that sqlite3mcPagerDecrypt() accepts.
+**
+** Pager.dbOrigSize, the size of the database file, is not that size: a file
+** extended in chunks (SQLITE_FCNTL_CHUNK_SIZE) or after a size hint is longer
+** than the database, and the pages behind the database are zeros. The size
+** SQLite uses is the one in the header of page 1 (bytes 28..31), if it is
+** valid, as in lockBtree(): the b-tree has just read page 1 to start the
+** transaction, so it is in the cache.
+*/
+SQLITE_PRIVATE void sqlite3mcPagerBegin(Pager* pPager)
+{
+  Codec* codec = mcPagerCodec(pPager);
+  Pgno nPages = pPager->dbOrigSize;
+  PgHdr* pPage1;
+
+  if (codec == NULL)
+  {
+    return;
+  }
+  pPage1 = (nPages > 0) ? sqlite3PagerLookup(pPager, 1) : NULL;
+  if (pPage1 != NULL)
+  {
+    const u8* header = (const u8*) pPage1->pData;
+    Pgno nHeader = sqlite3Get4byte(header + 28);
+    if (memcmp(header + 24, header + 92, 4) == 0 && nHeader > 0 && nHeader < nPages)
+    {
+      nPages = nHeader;
+    }
+    sqlite3PagerUnrefNotNull(pPage1);
+  }
+  codec->m_nPagesTxnStart = nPages;
+}
+
+/*
 ** readDbPage(): decrypt a page that was just read from the database file or
 ** from a WAL frame.
 ** (3.31: "CODEC1(pPager, pPg->pData, pPg->pgno, 3, rc = SQLITE_NOMEM_BKPT);",
@@ -67,10 +102,12 @@ static int mcIsAllZero(const unsigned char* data, int n)
 ** written page has a nonce or a MAC and is never all zero in its encrypted
 ** form, but SQLite reads pages that it allocated in the current write
 ** transaction and has not written yet (for example after moving pages in
-** auto-vacuum mode); they are holes in the file or lie behind its end, and
-** SQLite expects zeros. Such a page can only lie above the size the database
-** had when the write transaction started (Pager.dbOrigSize). Any other all-zero
-** page is damage, and decrypting it fails for the ciphers with a MAC.
+** auto-vacuum mode, or always with secure_delete, which SQLite3 Multiple
+** Ciphers sets); they are holes in the file, lie behind its end, or are the
+** zeros of a file extended in chunks (SQLITE_FCNTL_CHUNK_SIZE), and SQLite
+** expects zeros. Such a page can only lie above the size the database had
+** when the write transaction started (see sqlite3mcPagerBegin). Any other
+** all-zero page is damage, and decrypting it fails for the ciphers with a MAC.
 **
 ** A WAL frame holds a page of the WAL's page size. sqlite3WalReadFrame() reads
 ** at most that many bytes, which is less than the pager's page size while the
@@ -89,7 +126,7 @@ SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg)
   {
     return SQLITE_OK;
   }
-  if (pPager->eState >= PAGER_WRITER_LOCKED && pPg->pgno > pPager->dbOrigSize && mcIsAllZero(data, nData))
+  if (pPager->eState >= PAGER_WRITER_LOCKED && pPg->pgno > codec->m_nPagesTxnStart && mcIsAllZero(data, nData))
   {
     return SQLITE_OK;
   }

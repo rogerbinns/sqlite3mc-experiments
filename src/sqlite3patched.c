@@ -65031,6 +65031,7 @@ SQLITE_PRIVATE int sqlite3PagerBegin(Pager *pPager, int exFlag, int subjInMemory
       pPager->dbFileSize = pPager->dbSize;
       pPager->dbOrigSize = pPager->dbSize;
       pPager->journalOff = 0;
+      sqlite3mcPagerBegin(pPager);  /* sqlite3mc: see sqlite3mc_pager.c */
     }
 
     assert( rc==SQLITE_OK || pPager->eState==PAGER_READER );

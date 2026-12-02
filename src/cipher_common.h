@@ -169,6 +169,8 @@ typedef struct _Codec
   ** are kept in m_page (see sqlite3mcPagerPlaybackDecrypt), or 0.
   */
   Pgno          m_storedPgno;
+  /* Size of the database in pages when the current write transaction started (see sqlite3mcPagerBegin) */
+  Pgno          m_nPagesTxnStart;
   /*
   ** The plaintext file change counter of page 1 (bytes 24..27), and bytes 24..39 of page 1 as they
   ** were in the file then (see sqlite3mcPagerChangeCounter)

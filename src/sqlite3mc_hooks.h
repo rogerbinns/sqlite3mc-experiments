@@ -48,6 +48,12 @@ SQLITE_PRIVATE void sqlite3mcPagerClose(Pager* pPager);
 SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg);
 
 /*
+** sqlite3PagerBegin() calls sqlite3mcPagerBegin() when a write transaction
+** starts, to remember the size of the database for sqlite3mcPagerDecrypt().
+*/
+SQLITE_PRIVATE void sqlite3mcPagerBegin(Pager* pPager);
+
+/*
 ** Writing a page: the pager and the WAL write the encrypted copy that
 ** sqlite3mcPagerEncrypt() returns, instead of the page in the cache.
 */
