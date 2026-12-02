@@ -65050,6 +65050,11 @@ static SQLITE_NOINLINE int pagerAddPageToRollbackJournal(PgHdr *pPg){
 
   assert( pPager->journalHdr<=pPager->journalOff );
   pData2 = pPg->pData;
+  /* sqlite3mc: journal the page encrypted, as it is in the database file, so that a
+  ** rollback writes it back as it is; the checksum covers the encrypted page
+  ** (3.31: CODEC2(pPager, pData, pPg->pgno, 7, return SQLITE_NOMEM_BKPT, pData2)) */
+  pData2 = sqlite3mcPagerEncrypt(pPager, pData2, pPg->pgno, SQLITE3MC_ENCRYPT_JOURNAL, &rc);
+  if( pData2==0 ) return rc;
   cksum = pager_cksum(pPager, (u8*)pData2);
 
   /* Even if an IO or diskfull error occurs while journalling the
