@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the Info.plist that osacompile writes for "SQLite3MC Run.app"
+  (build-app.sh: PlistBuddy Merge). The document types let the app and its
+  Dock icon accept dropped applications and executables.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.sqlite3mc.run</string>
+	<key>CFBundleName</key>
+	<string>SQLite3MC Run</string>
+	<key>CFBundleDisplayName</key>
+	<string>SQLite3MC Run</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Program</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.apple.application-bundle</string>
+				<string>public.unix-executable</string>
+				<string>public.executable</string>
+				<string>public.shell-script</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>SQLite3MC Run shows dialogs and starts the program you chose.</string>
+</dict>
+</plist>

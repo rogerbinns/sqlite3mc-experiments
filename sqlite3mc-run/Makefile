@@ -80,6 +80,12 @@ $(BUILDDIR)/sqlite3mc-run: sqlite3mc-run.in | $(BUILDDIR)
 	sed -e 's|@VERSION@|$(VERSION)|' -e 's|@LIBDIR@|$(PREFIX)/lib/sqlite3mc-run|' $< > $@
 	chmod +x $@
 
+# ------------------------------------------------------------------ macOS app bundle
+# "SQLite3MC Run.app": drop programs on it, or double-click to choose one (untested)
+.PHONY: app
+app: $(BUILDDIR)/$(LIBNAME) $(BUILDDIR)/sqlite3mc-run
+	sh macos/build-app.sh $(BUILDDIR)
+
 # ------------------------------------------------------------------ freedesktop (Linux, BSD)
 # sqlite3mc-run-gui (chooser, menu entries) and its menu entry and icon
 .PHONY: desktop
