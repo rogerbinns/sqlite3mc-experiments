@@ -1,0 +1,11 @@
+#!/bin/sh
+# Build a program against the installed library with pkg-config, then
+# create, reopen and rekey an encrypted database with it.
+set -eu
+src=$(pwd)
+cd "$AUTOPKGTEST_TMP"
+CC=${DEB_HOST_GNU_TYPE:+$DEB_HOST_GNU_TYPE-}gcc
+command -v "$CC" >/dev/null || CC=gcc
+# shellcheck disable=SC2046
+"$CC" -Wall -Werror -o smoketest "$src/debian/tests/smoketest.c" $(pkg-config --cflags --libs sqlite3mc)
+./smoketest "$AUTOPKGTEST_TMP/test.db"

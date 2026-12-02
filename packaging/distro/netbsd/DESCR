@@ -1,0 +1,11 @@
+SQLite3 Multiple Ciphers is SQLite with an extension that encrypts
+database files. It reads and writes the formats of several other
+encryption extensions: ChaCha20-Poly1305 (sqleet), AES-128-CBC and
+AES-256-CBC (wxSQLite3), SQLCipher versions 1 to 4, RC4
+(System.Data.SQLite), Ascon-128, AEGIS and AES-256-GCM.
+
+The library (libsqlite3mc) has the complete C API of SQLite 3 plus the
+functions to key, rekey and configure the ciphers; the shell is installed
+as sqlite3mc. Both are installed under their own names, next to
+databases/sqlite3. The cryptographic primitives come from OpenSSL and
+libargon2.

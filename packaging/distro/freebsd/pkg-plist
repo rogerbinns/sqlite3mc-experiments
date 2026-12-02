@@ -1,0 +1,15 @@
+bin/sqlite3mc
+include/sqlite3mc/sqlite3.h
+include/sqlite3mc/sqlite3ext.h
+include/sqlite3mc/sqlite3mc.h
+include/sqlite3mc/sqlite3mc_version.h
+include/sqlite3mc/sqlite3mc_vfs.h
+lib/cmake/sqlite3mc/sqlite3mcConfig.cmake
+lib/cmake/sqlite3mc/sqlite3mcConfigVersion.cmake
+lib/cmake/sqlite3mc/sqlite3mcTargets-%%CMAKE_BUILD_TYPE%%.cmake
+lib/cmake/sqlite3mc/sqlite3mcTargets.cmake
+lib/libsqlite3mc.so
+lib/libsqlite3mc.so.0
+lib/libsqlite3mc.so.0.0.0
+libdata/pkgconfig/sqlite3mc.pc
+share/man/man1/sqlite3mc.1.gz

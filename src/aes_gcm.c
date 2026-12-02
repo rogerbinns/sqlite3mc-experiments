@@ -84,7 +84,16 @@
 ** (both are implied by SQLITE3MC_OMIT_AES_HARDWARE_SUPPORT).
 */
 
+/*
+** Number of counter blocks encrypted with one call of sqlite3mcAesEncryptBlocks().
+** A call of an external AES library (crypto_backend.h) has a fixed cost (an
+** EVP or libgcrypt context is set up for each call), so it gets more blocks.
+*/
+#ifdef AES_HAVE_EXTERNAL
+#define AES_GCM_CTR_BLOCKS      64
+#else
 #define AES_GCM_CTR_BLOCKS      8
+#endif
 #define AES_XAES_NONCE_SIZE     24
 #define AES_XAES_TAG_SIZE       16
 #define AES_XAES_RESERVE_SIZE   48

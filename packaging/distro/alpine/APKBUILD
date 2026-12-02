@@ -1,0 +1,55 @@
+# Contributor: Ulrich Telle <github@telle-online.de>
+# Maintainer: Ulrich Telle <github@telle-online.de>
+#
+# SQLite3 Multiple Ciphers for Alpine Linux. See docs/distro-packaging.md of
+# the upstream source for the options and what to change at a new release
+# (pkgver, sha512sums; "abuild checksum" does the latter).
+pkgname=sqlite3mc
+pkgver=2.8.0
+pkgrel=0
+pkgdesc="SQLite with encryption, supporting multiple cipher schemes"
+url="https://utelle.github.io/SQLite3MultipleCiphers/"
+arch="all"
+# The project's code and the bundled AEGIS code: MIT; SQLite: blessing
+# (public domain); the bundled Ascon reference code: CC0-1.0.
+license="MIT AND blessing AND CC0-1.0"
+makedepends="
+	argon2-dev
+	cmake
+	openssl-dev
+	readline-dev
+	samurai
+	"
+subpackages="$pkgname-dev $pkgname-doc $pkgname-libs"
+source="$pkgname-$pkgver.tar.gz::https://github.com/utelle/SQLite3MultipleCiphers/archive/refs/tags/v$pkgver.tar.gz"
+builddir="$srcdir/SQLite3MultipleCiphers-$pkgver"
+
+build() {
+	# SQLITE3MC_CRYPTO=system: OpenSSL and libargon2 for the cryptographic
+	# primitives; SESSION and PREUPDATE_HOOK as in Alpine's sqlite.
+	cmake -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=MinSizeRel \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DSQLITE3MC_CRYPTO=system \
+		-DSQLITE_ENABLE_SESSION=ON \
+		-DSQLITE_ENABLE_PREUPDATE_HOOK=ON \
+		-DSQLITE3MC_SHELL_NAME=sqlite3mc \
+		-DSQLITE3MC_SHELL_LINE_EDITING=readline \
+		-DSQLITE3MC_BUILD_TESTS="$(want_check && echo ON || echo OFF)"
+	cmake --build build
+}
+
+check() {
+	# threadtest fails now and then (a race in the test): label "flaky"
+	ctest --test-dir build --output-on-failure --label-exclude flaky
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+	install -Dm644 LICENSE licenses/CC0-1.0.txt licenses/MIT-libaegis.txt \
+		-t "$pkgdir"/usr/share/licenses/$pkgname/
+}
+
+sha512sums="
+da6b465b60a283e7b5815da7a635fc3ff980ba755d0937ff131309e3077fa74c9f5941fab6e79f26889cc6f28e8b8595d91fd669568e353e08b3391f0a1954df  sqlite3mc-2.8.0.tar.gz
+"

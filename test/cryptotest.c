@@ -3,6 +3,9 @@
 ** ChaCha20 and Poly1305 (RFC 8439) for all implementations available on the
 ** target, compares the implementations on pseudo-random input, checks
 ** the Poly1305 tag comparison and the parsing of raw keys.
+** Known-answer tests of SHA-1/SHA-2, HMAC, PBKDF2, MD5, RC4 and Argon2id
+** check these primitives for each crypto backend (crypto_backend.h): the
+** bundled code or a crypto library of the system.
 */
 
 #include "sqlite3mc.c"
@@ -310,10 +313,13 @@ static int cpuSupports(unsigned int features)
 ** implementation
 */
 
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_AES, BUNDLED)
 static Rijndael rijndaelContext;
+#endif
 
 static void testAesCbc(void)
 {
+  int coreFailures = 0;
   int softwareFailures = 0;
   int rijndaelFailures = 0;
   int hardwareFailures = 0;
@@ -326,13 +332,26 @@ static void testAesCbc(void)
     unsigned char key[32], iv[16], plaintext[64], ciphertext[64], result[64];
     unsigned char previousBlock[16], block[16];
     int keyLength = (int) hexToBytes(vector->key, key);
-    int keyLengthCode = (keyLength == 16) ? RIJNDAEL_Direction_KeyLength_Key16Bytes
-                                          : RIJNDAEL_Direction_KeyLength_Key32Bytes;
     size_t length, offset, j;
+    AesCtx aesCtx;
     hexToBytes(vector->iv, iv);
     length = hexToBytes(vector->plaintext, plaintext);
     hexToBytes(vector->ciphertext, ciphertext);
 
+    /* AES core with the backend that the cipher schemes use (bundled or external library) */
+    memcpy(result, plaintext, length);
+    coreFailures += checkResult(sqlite3mcAesCbcInit(&aesCtx, key, keyLength, AES_FOR_BOTH) == SQLITE_OK &&
+                                sqlite3mcAesCbcEncrypt(&aesCtx, iv, result, (int) length) == SQLITE_OK &&
+                                memcmp(result, ciphertext, length) == 0, "AES core", vector->name);
+    coreFailures += checkResult(sqlite3mcAesCbcDecrypt(&aesCtx, iv, result, (int) length) == SQLITE_OK &&
+                                memcmp(result, plaintext, length) == 0, "AES core", vector->name);
+    sqlite3mcAesCbcWipe(&aesCtx);
+    (void) offset; (void) j; (void) previousBlock; (void) block;
+
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_AES, BUNDLED)
+    {
+    int keyLengthCode = (keyLength == 16) ? RIJNDAEL_Direction_KeyLength_Key16Bytes
+                                          : RIJNDAEL_Direction_KeyLength_Key32Bytes;
     /* Software implementation */
     RijndaelCreate(&rijndaelContext);
     RijndaelInit(&rijndaelContext, RIJNDAEL_Direction_Mode_ECB, RIJNDAEL_Direction_Encrypt, key, keyLengthCode, iv);
@@ -379,9 +398,14 @@ static void testAesCbc(void)
       hardwareTested = 1;
     }
 #endif
+    }
+#endif /* AES bundled */
   }
+  reportResult("AES-CBC", "AES core", coreFailures, 2 * ARRAY_COUNT(aesCbcVectors));
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_AES, BUNDLED)
   reportResult("AES-CBC", "software", softwareFailures, 2 * ARRAY_COUNT(aesCbcVectors));
   reportResult("AES-CBC", "Rijndael CBC", rijndaelFailures, 2 * ARRAY_COUNT(aesCbcVectors));
+#endif
   if (hardwareTested)
   {
     reportResult("AES-CBC", "hardware", hardwareFailures, 2 * ARRAY_COUNT(aesCbcVectors));
@@ -774,9 +798,188 @@ static void testRawKey(void)
   reportResult("Raw key", "parsing", failures, checks);
 }
 
+/*
+** Hashes, HMAC, key derivation, RC4 and the random number generator:
+** known-answer tests for the implementation selected in crypto_backend.h
+** (FIPS 180, RFC 1321, RFC 2202, RFC 4231, RFC 6070, the test vectors of the
+** Argon2 reference implementation; the values with a 16-byte salt were
+** computed with libargon2 and checked with OpenSSL 3.5)
+*/
+static int checkHex(const unsigned char* result, const char* expected, size_t length,
+                    const char* algorithm, const char* description)
+{
+  unsigned char buffer[128];
+  size_t n = hexToBytes(expected, buffer);
+  int passed = (n == length && memcmp(result, buffer, length) == 0);
+  return checkResult(passed, algorithm, description);
+}
+
+static void testHashes(void)
+{
+  static const struct { const char* message; const char* md5; const char* sha1; const char* sha256; } hashVectors[] =
+  {
+    { "", "d41d8cd98f00b204e9800998ecf8427e", "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+    { "abc", "900150983cd24fb0d6963f7d28e17f72", "a9993e364706816aba3e25717850c26c9cd0d89d",
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+    { "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "8215ef0796a20bcaaae116d3876c664a",
+      "84983e441c3bd26ebaae4aa1f95129e5e54670f1", "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" }
+  };
+  static const char* sha512Abc =
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+  unsigned char out[64];
+  int failures = 0, checks = 0, i;
+  for (i = 0; i < ARRAY_COUNT(hashVectors); i++)
+  {
+    const char* m = hashVectors[i].message;
+    size_t n = strlen(m), half = n / 2;
+    MD5_CTX md5;
+    sha1_ctx s1;
+    sha256_ctx s256;
+    /* Incremental, in two parts */
+    MD5_Init(&md5); MD5_Update(&md5, m, (unsigned long) half); MD5_Update(&md5, m + half, (unsigned long) (n - half)); MD5_Final(out, &md5);
+    failures += checkHex(out, hashVectors[i].md5, 16, "MD5", m); checks++;
+    sha1_init(&s1); sha1_update(&s1, m, half); sha1_update(&s1, m + half, n - half); sha1_final(&s1, out);
+    failures += checkHex(out, hashVectors[i].sha1, 20, "SHA-1", m); checks++;
+    sha256_init(&s256); sha256_update(&s256, (const unsigned char*) m, (unsigned int) half);
+    sha256_update(&s256, (const unsigned char*) m + half, (unsigned int) (n - half)); sha256_final(&s256, out);
+    failures += checkHex(out, hashVectors[i].sha256, 32, "SHA-256", m); checks++;
+    sha256((const unsigned char*) m, (unsigned int) n, out);
+    failures += checkHex(out, hashVectors[i].sha256, 32, "SHA-256", m); checks++;
+  }
+  sha512((const unsigned char*) "abc", 3, out);
+  failures += checkHex(out, sha512Abc, 64, "SHA-512", "abc"); checks++;
+  reportResult("Hashes", sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_SHA), failures, checks);
+}
+
+static void testHmacPbkdf2(void)
+{
+  static const char what[] = "what do ya want for nothing?";
+  unsigned char key131[131], out[64];
+  int failures = 0, checks = 0;
+  /* RFC 2202 / RFC 4231 test case 2; message given in two parts like the page HMAC of SQLCipher */
+  sqlcipher_hmac(0, (unsigned char*) "Jefe", 4, (unsigned char*) what, 10, (unsigned char*) what + 10, 18, out);
+  failures += checkHex(out, "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79", 20, "HMAC-SHA1", "RFC 2202 2"); checks++;
+  sqlcipher_hmac(1, (unsigned char*) "Jefe", 4, (unsigned char*) what, 28, NULL, 0, out);
+  failures += checkHex(out, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", 32, "HMAC-SHA256", "RFC 4231 2"); checks++;
+  sqlcipher_hmac(2, (unsigned char*) "Jefe", 4, (unsigned char*) what, 20, (unsigned char*) what + 20, 8, out);
+  failures += checkHex(out, "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554"
+                            "9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737", 64, "HMAC-SHA512", "RFC 4231 2"); checks++;
+  /* RFC 4231 test case 6: key longer than the block size */
+  memset(key131, 0xaa, sizeof(key131));
+  sqlcipher_hmac(1, key131, 131, (unsigned char*) "Test Using Larger Than Block-Size Key - Hash Key First", 54, NULL, 0, out);
+  failures += checkHex(out, "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54", 32, "HMAC-SHA256", "RFC 4231 6"); checks++;
+  /* PBKDF2: RFC 6070 (SHA-1) and the same inputs with SHA-256/SHA-512 */
+  fastpbkdf2_hmac_sha1((const uint8_t*) "password", 8, (const uint8_t*) "salt", 4, 4096, out, 20);
+  failures += checkHex(out, "4b007901b765489abead49d926f721d065a429c1", 20, "PBKDF2-SHA1", "RFC 6070 c=4096"); checks++;
+  fastpbkdf2_hmac_sha1((const uint8_t*) "passwordPASSWORDpassword", 24,
+                       (const uint8_t*) "saltSALTsaltSALTsaltSALTsaltSALTsalt", 36, 4096, out, 25);
+  failures += checkHex(out, "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038", 25, "PBKDF2-SHA1", "RFC 6070 dkLen=25"); checks++;
+  fastpbkdf2_hmac_sha256((const uint8_t*) "password", 8, (const uint8_t*) "salt", 4, 2, out, 32);
+  failures += checkHex(out, "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43", 32, "PBKDF2-SHA256", "c=2"); checks++;
+  fastpbkdf2_hmac_sha512((const uint8_t*) "password", 8, (const uint8_t*) "salt", 4, 2, out, 64);
+  failures += checkHex(out, "e1d9c16aa681708a45f5c7c4e215ceb66e011a2e9f0040713f18aefdb866d53c"
+                            "f76cab2868a39b9f7840edce4fef5a82be67335c77a6068e04112754f27ccf4e", 64, "PBKDF2-SHA512", "c=2"); checks++;
+  reportResult("HMAC/PBKDF2", sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_SHA), failures, checks);
+}
+
+static void testRc4(void)
+{
+  static const struct { const char* key; const char* plaintext; const char* ciphertext; } rc4Vectors[] =
+  {
+    /* libgcrypt refuses keys shorter than 5 bytes; the cipher schemes use 16-byte keys */
+    { "\x01\x02\x03\x04\x05", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "b2396305f03dc027ccc3524a0a1118a8" }, /* RFC 6229 */
+    { "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10",
+      "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "9ac7cc9a609d1ef7b2932899cde41b97" },                       /* RFC 6229 */
+    { "Secret", "Attack at dawn", "45a01f645fc35b383552544b9bf5" }
+  };
+  unsigned char buffer[32];
+  int failures = 0, i;
+  for (i = 0; i < ARRAY_COUNT(rc4Vectors); i++)
+  {
+    size_t n = strlen(rc4Vectors[i].ciphertext) / 2;
+    memcpy(buffer, rc4Vectors[i].plaintext, n);
+    sqlite3mcRC4((unsigned char*) rc4Vectors[i].key, (int) strlen(rc4Vectors[i].key), buffer, (int) n, buffer);
+    failures += checkHex(buffer, rc4Vectors[i].ciphertext, n, "RC4", rc4Vectors[i].key);
+  }
+  reportResult("RC4", sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_RC4), failures, ARRAY_COUNT(rc4Vectors));
+}
+
+#if HAVE_CIPHER_AEGIS || HAVE_CIPHER_AES256GCM
+static void testArgon2(void)
+{
+  static const struct { uint32_t t, m, p; const char* pwd; const char* salt; const char* hash; } argon2Vectors[] =
+  {
+    /* Argon2 reference implementation, src/test.c (8-byte salts) */
+    { 2, 1 << 16, 1, "password", "somesalt", "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7" },
+    { 2, 1 << 8,  1, "password", "somesalt", "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe" },
+    { 2, 1 << 8,  2, "password", "somesalt", "6d093c501fd5999645e0ea3bf620d7b8be7fd2db59c20d9fff9539da2bf57037" },
+    { 1, 1 << 16, 1, "password", "somesalt", "f6a5adc1ba723dddef9b5ac1d464e180fcd9dffc9d1cbf76cca2fed795d9ca98" },
+    { 2, 1 << 16, 1, "password", "diffsalt", "bdf32b05ccc42eb15d58fd19b1f856b113da1e9a5874fdcc544308565aa8141c" },
+    /* 16-byte salts, the salt length of the cipher schemes */
+    { 2, 256,     1, "password", "somesaltsomesalt", "cab746b4621993fdc91ec50787980b414a90a692f0bc68dfe19f9c25b3cba9ec" },
+    { 2, 19*1024, 1, "secret",   "0123456789abcdef", "f2a3e96968a0d07df5c2f89b280829821b76472d8cf2bb51418b59f77a2832eb" },
+    { 3, 1024,    4, "secret",   "0123456789abcdef", "e1d122dca5590d8a2036062620fa7a4b26ba9fb55b5e2530f17b6ce715dda470" }
+  };
+  unsigned char out[32];
+  char description[80];
+  int failures = 0, checks = 0, i;
+  for (i = 0; i < ARRAY_COUNT(argon2Vectors); i++)
+  {
+    size_t saltLen = strlen(argon2Vectors[i].salt);
+    int rc = argon2id_hash_raw(argon2Vectors[i].t, argon2Vectors[i].m, argon2Vectors[i].p,
+                               argon2Vectors[i].pwd, strlen(argon2Vectors[i].pwd),
+                               argon2Vectors[i].salt, saltLen, out, 32);
+    snprintf(description, sizeof(description), "t=%u m=%u p=%u salt=%s",
+             argon2Vectors[i].t, argon2Vectors[i].m, argon2Vectors[i].p, argon2Vectors[i].salt);
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_ARGON2, SODIUM)
+    /* libsodium: one lane and 16-byte salts only; anything else must be refused */
+    if (argon2Vectors[i].p != 1 || saltLen != 16)
+    {
+      failures += checkResult(rc != ARGON2_OK, "Argon2id", description); checks++;
+      continue;
+    }
+#endif
+    failures += checkResult(rc == ARGON2_OK, "Argon2id", description); checks++;
+    failures += checkHex(out, argon2Vectors[i].hash, 32, "Argon2id", description); checks++;
+  }
+  reportResult("Argon2id", sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_ARGON2), failures, checks);
+}
+#endif
+
+static void testRandom(void)
+{
+  unsigned char a[64], b[64], zero[64];
+  int failures = 0;
+  memset(a, 0, sizeof(a)); memset(b, 0, sizeof(b)); memset(zero, 0, sizeof(zero));
+  chacha20_rng(a, sizeof(a));
+  chacha20_rng(b, sizeof(b));
+  failures += checkResult(memcmp(a, zero, sizeof(a)) != 0 && memcmp(b, zero, sizeof(b)) != 0, "RNG", "not zero");
+  failures += checkResult(memcmp(a, b, sizeof(a)) != 0, "RNG", "two calls differ");
+  reportResult("RNG", sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_RNG), failures, 2);
+}
+
 int main(void)
 {
   printf("%s, SQLite %s\n", sqlite3mc_version(), sqlite3_libversion());
+  /* Initializes the external crypto libraries, if any (and runs their self-tests) */
+  if (sqlite3_initialize() != SQLITE_OK)
+  {
+    printf("sqlite3_initialize failed\n");
+    return 1;
+  }
+  printf("crypto: aes=%s chacha20=%s poly1305=%s sha=%s md5=%s rc4=%s argon2=%s rng=%s\n",
+         sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_AES), sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_CHACHA20),
+         sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_POLY1305), sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_SHA),
+         sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_MD5), sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_RC4),
+         sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_ARGON2), sqlite3mcCryptoLibName(SQLITE3MC_CRYPTO_RNG));
+  testHashes();
+  testHmacPbkdf2();
+  testRc4();
+#if HAVE_CIPHER_AEGIS || HAVE_CIPHER_AES256GCM
+  testArgon2();
+#endif
+  testRandom();
   testAesCbc();
   testChaCha20();
   testPoly1305();

@@ -14,8 +14,10 @@
 
 /*
 ** RC4 implementation
+** (not compiled if RC4 is taken from an external library, see crypto_backend.h)
 */
 
+#if MC_CRYPTO_IS(SQLITE3MC_CRYPTO_RC4, BUNDLED)
 SQLITE_PRIVATE void
 sqlite3mcRC4(unsigned char* key, int keylen,
              unsigned char* textin, int textlen,
@@ -54,6 +56,7 @@ sqlite3mcRC4(unsigned char* key, int keylen,
     textout[i] = textin[i] ^ k;
   }
 }
+#endif
 
 SQLITE_PRIVATE void
 sqlite3mcGetMD5Binary(unsigned char* data, int length, unsigned char* digest)

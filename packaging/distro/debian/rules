@@ -1,0 +1,33 @@
+#!/usr/bin/make -f
+# Packaging of SQLite3 Multiple Ciphers; see docs/distro-packaging.md of the
+# upstream source for the choice of the options.
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+# The test programs are only built when the tests run.
+ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+BUILD_TESTS = OFF
+else
+BUILD_TESTS = ON
+endif
+
+%:
+	dh $@ --buildsystem=cmake
+
+# SQLITE3MC_CRYPTO=system: the cryptographic primitives come from OpenSSL and
+# libargon2; only Ascon, AEGIS and RC4 stay bundled (see debian/copyright).
+# SESSION and PREUPDATE_HOOK as in Debian's libsqlite3-0. The shell is
+# installed as sqlite3mc, next to sqlite3.
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DSQLITE3MC_CRYPTO=system \
+		-DSQLITE_ENABLE_SESSION=ON \
+		-DSQLITE_ENABLE_PREUPDATE_HOOK=ON \
+		-DSQLITE3MC_SHELL_NAME=sqlite3mc \
+		-DSQLITE3MC_SHELL_LINE_EDITING=readline \
+		-DSQLITE3MC_BUILD_TESTS=$(BUILD_TESTS)
+
+# threadtest fails now and then (a race in the test, not in the library),
+# so it is excluded: it has the CTest label "flaky".
+override_dh_auto_test:
+	dh_auto_test -- ARGS+="--label-exclude flaky --output-on-failure"

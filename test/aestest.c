@@ -39,12 +39,13 @@ static int checks;
   if (!(cond)) { failures++; if (failures <= 50) { printf("  [FAIL] "); printf(__VA_ARGS__); printf("\n"); } } \
 } while (0)
 
-static const int implIds[] = { AES_IMPL_HW, AES_IMPL_VPAES, AES_IMPL_CT64, AES_IMPL_CT32, AES_IMPL_RIJNDAEL };
-static const char* implNames[] = { "auto", "hardware", "vpaes", "ct64", "ct32", "rijndael" };
+static const int implIds[] = { AES_IMPL_HW, AES_IMPL_VPAES, AES_IMPL_CT64, AES_IMPL_CT32, AES_IMPL_RIJNDAEL, AES_IMPL_EXTERNAL };
+/* AES_IMPL_EXTERNAL: AES from a crypto library of the system (crypto_backend.h) */
+static const char* implNames[] = { "auto", "hardware", "vpaes", "ct64", "ct32", "rijndael", "external" };
 static const int ghashIds[] = { AES_GHASH_BITWISE, AES_GHASH_CTMUL64, AES_GHASH_PCLMUL, AES_GHASH_PMULL };
 static const char* ghashNames[] = { "auto", "bitwise", "ctmul64", "pclmul", "pmull" };
 
-#define MAX_IMPLS 5
+#define MAX_IMPLS 6
 static int impls[MAX_IMPLS];
 static int implCount;
 
@@ -1193,6 +1194,12 @@ int main(int argc, char** argv)
   int rounds = (argc > 1) ? atoi(argv[1]) : 200;
   size_t i;
 
+  /* Initializes an external crypto library, if AES is taken from one */
+  if (sqlite3_initialize() != SQLITE_OK)
+  {
+    printf("sqlite3_initialize failed\n");
+    return 1;
+  }
   printf("AES backends:");
   for (i = 0; i < sizeof(implIds) / sizeof(implIds[0]); i++)
   {

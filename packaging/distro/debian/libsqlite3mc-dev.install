@@ -1,0 +1,4 @@
+usr/include/sqlite3mc
+usr/lib/${DEB_HOST_MULTIARCH}/cmake/sqlite3mc
+usr/lib/${DEB_HOST_MULTIARCH}/libsqlite3mc.so
+usr/lib/${DEB_HOST_MULTIARCH}/pkgconfig/sqlite3mc.pc

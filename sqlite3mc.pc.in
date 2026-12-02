@@ -9,5 +9,6 @@ Name: sqlite3mc-@VERSION@
 Description: SQLite3 with encryption extension supporting multiple ciphers
 Version: @VERSION@
 Libs: -L${libdir} -l@SQLITE3MC_LIBNAME@
-Libs.private: -lpthread
+Requires.private: @SQLITE3MC_PC_REQUIRES_PRIVATE@
+Libs.private: -lpthread @SQLITE3MC_PC_LIBS_PRIVATE@
 Cflags: -I${includedir}/sqlite3mc

@@ -1,0 +1,12 @@
+# smoketest.c is a copy of packaging/distro/smoketest/smoketest.c of the
+# upstream source (debian/ must be usable on its own).
+
+Tests: build-against-library
+Depends: build-essential,
+         libsqlite3mc-dev,
+         pkgconf,
+Restrictions: allow-stderr
+
+Tests: shell
+Depends: sqlite3,
+         sqlite3mc,
