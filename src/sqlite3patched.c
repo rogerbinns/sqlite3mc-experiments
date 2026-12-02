@@ -61369,10 +61369,16 @@ static int pager_playback_one_page(
   if( isMainJrnl ){
     rc = read32bits(jfd, (*pOffset)-4, &cksum);
     if( rc ) return rc;
-    if( !isSavepnt && pager_cksum(pPager, (u8*)aData)!=cksum ){
+    if( !isSavepnt && pager_cksum(pPager, (u8*)aData)!=cksum
+     && !sqlite3mcPagerOldJournalChecksum(pPager, pgno, aData, cksum) ){  /* sqlite3mc */
       return SQLITE_DONE;
     }
   }
+
+  /* sqlite3mc: decrypt the record for the uses below; the database file gets
+  ** it as stored (3.31: CODEC1(pPager, pData, pPg->pgno, 3, ...) on the cached copy) */
+  rc = sqlite3mcPagerPlaybackDecrypt(pPager, pgno, aData, isMainJrnl);
+  if( rc!=SQLITE_OK ) return rc;
 
   /* If this page has already been played back before during the current
   ** rollback, then don't bother to play it back again.
@@ -61452,7 +61458,8 @@ static int pager_playback_one_page(
     ** is if the data was just read from an in-memory sub-journal. In that
     ** case it must be encrypted here before it is copied into the database
     ** file.  */
-    rc = sqlite3OsWrite(pPager->fd, (u8 *)aData, pPager->pageSize, ofst);
+    /* sqlite3mc: write the record as stored in the journal (3.31: CODEC2 for in-memory sub-journals) */
+    rc = sqlite3mcPagerPlaybackWrite(pPager, pgno, aData, isMainJrnl, ofst);
 
     if( pgno>pPager->dbFileSize ){
       pPager->dbFileSize = pgno;

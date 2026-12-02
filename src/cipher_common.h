@@ -164,6 +164,11 @@ typedef struct _Codec
   */
   int           m_hasParentKeyId;
   unsigned char m_parentKeyId[32];
+  /*
+  ** Journal playback: page number of the journal record whose bytes as stored in the journal
+  ** are kept in m_page (see sqlite3mcPagerPlaybackDecrypt), or 0.
+  */
+  Pgno          m_storedPgno;
 } Codec;
 
 #define CIPHER_PARAMS_SENTINEL  { "", 0, 0, 0, 0, 0, NULL, NULL }

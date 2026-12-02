@@ -365,6 +365,7 @@ sqlite3mcCodecInit(Codec* codec)
     memset(codec->m_keyId, 0, sizeof(codec->m_keyId));
     codec->m_hasParentKeyId = 0;
     memset(codec->m_parentKeyId, 0, sizeof(codec->m_parentKeyId));
+    codec->m_storedPgno = 0;
   }
   else
   {

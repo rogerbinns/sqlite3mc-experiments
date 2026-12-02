@@ -137,6 +137,7 @@ SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno
     return pData;
   }
   buffer = sqlite3mcGetPageBuffer(codec);
+  codec->m_storedPgno = 0;   /* the buffer no longer holds a journal record */
   memcpy(buffer, pData, pPager->pageSize);
   rc = sqlite3mcEncrypt(codec, (int) pgno, buffer, (int) pPager->pageSize, useWriteCipher);
   if (rc != SQLITE_OK)
@@ -145,4 +146,126 @@ SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno
     return NULL;
   }
   return buffer;
+}
+
+/*
+** Journal playback, pager_playback_one_page()
+**
+** A record of the rollback journal holds the page encrypted with the read
+** cipher, as the database file had it (sqlite3mcPagerEncrypt). A record of the
+** statement journal holds the plaintext: SQLite keeps that journal in memory
+** or in a temporary file, which the VFS encrypts with a key of its own.
+**
+** As in 3.31, a rollback-journal record is written back to the database file
+** as it is stored ("This is usually safe even for an encrypted database - as
+** the data was encrypted before it was written to the journal file", pager.c),
+** and only the copies of it that SQLite uses otherwise (page cache, backup,
+** the reserved-bytes value of page 1) are decrypted. A hot-journal rollback
+** therefore needs no key, and a wrong key cannot damage the database.
+*/
+
+/*
+** The checksum of a rollback-journal record does not match. Accept the record
+** if it was written by a version before the pager hooks.
+**
+** Those versions encrypted the page in the VFS, after SQLite had computed the
+** checksum over the plaintext; the encrypted page itself is the same as now.
+** Such a journal can only be found as a hot journal (pager state OPEN), left
+** by a crash before an upgrade. With the key, the checksum of the plaintext
+** identifies the record; without the key it cannot be verified, and SQLite
+** takes the record for the end of the journal, as for any record whose
+** checksum does not match (see docs/pager-hooks.md, "Upgrading").
+*/
+SQLITE_PRIVATE int sqlite3mcPagerOldJournalChecksum(Pager* pPager, Pgno pgno, const void* aData, u32 cksum)
+{
+  Codec* codec = mcPagerCodec(pPager);
+  unsigned char* page;
+  int ok;
+
+  if (pPager->eState != PAGER_OPEN || codec == NULL || !sqlite3mcHasReadCipher(codec))
+  {
+    return 0;
+  }
+  page = sqlite3mcGetPageBuffer(codec);
+  codec->m_storedPgno = 0;
+  memcpy(page, aData, pPager->pageSize);
+  ok = sqlite3mcDecrypt(codec, (int) pgno, page, (int) pPager->pageSize) == SQLITE_OK &&
+       pager_cksum(pPager, page) == cksum;
+  sqlite3mcSecureZeroMemory(page, pPager->pageSize);
+  return ok;
+}
+
+/*
+** Decrypt a rollback-journal record in place, after its checksum was verified,
+** so that the rest of pager_playback_one_page() sees the plaintext, as it
+** expects. The record as stored is kept in the codec's page buffer for
+** sqlite3mcPagerPlaybackWrite().
+**
+** If the record cannot be decrypted during a hot-journal rollback (wrong key),
+** it is left as stored: the page cache is empty then, and the database file
+** gets the stored record in any case. Otherwise a failure is an error.
+*/
+SQLITE_PRIVATE int sqlite3mcPagerPlaybackDecrypt(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl)
+{
+  Codec* codec = mcPagerCodec(pPager);
+  unsigned char* stored;
+  int rc;
+
+  if (codec == NULL)
+  {
+    return SQLITE_OK;
+  }
+  codec->m_storedPgno = 0;
+  if (!isMainJrnl || !sqlite3mcHasReadCipher(codec))
+  {
+    /* Statement journal, or a journal written while a plaintext database was being encrypted */
+    return SQLITE_OK;
+  }
+  stored = sqlite3mcGetPageBuffer(codec);
+  memcpy(stored, aData, pPager->pageSize);
+  rc = sqlite3mcDecrypt(codec, (int) pgno, (unsigned char*) aData, (int) pPager->pageSize);
+  if (rc == SQLITE_OK)
+  {
+    codec->m_storedPgno = pgno;
+  }
+  else
+  {
+    memcpy(aData, stored, pPager->pageSize);
+    if (pPager->eState == PAGER_OPEN) rc = SQLITE_OK;
+  }
+  return rc;
+}
+
+/*
+** Write a journal record back to the database file (replaces the call
+** "sqlite3OsWrite(pPager->fd, aData, pPager->pageSize, ofst)"):
+** - a rollback-journal record as it is stored in the journal;
+** - a statement-journal record encrypted with the write cipher, like every page
+**   that goes to the database file. (3.31 encrypted a record of a statement
+**   journal kept in memory with mode 7, the read cipher. The two ciphers
+**   differ only while a database is rekeyed, which uses no statement journal.)
+*/
+SQLITE_PRIVATE int sqlite3mcPagerPlaybackWrite(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl, i64 ofst)
+{
+  Codec* codec = mcPagerCodec(pPager);
+  void* pImage = aData;
+  int rc = SQLITE_OK;
+
+  if (codec != NULL)
+  {
+    if (isMainJrnl)
+    {
+      if (codec->m_storedPgno == pgno)
+      {
+        pImage = sqlite3mcGetPageBuffer(codec);   /* kept by sqlite3mcPagerPlaybackDecrypt */
+      }
+    }
+    else
+    {
+      pImage = sqlite3mcPagerEncrypt(pPager, aData, pgno, SQLITE3MC_ENCRYPT_DB, &rc);
+      if (pImage == NULL) return rc;
+    }
+    codec->m_storedPgno = 0;
+  }
+  return sqlite3OsWrite(pPager->fd, pImage, pPager->pageSize, ofst);
 }

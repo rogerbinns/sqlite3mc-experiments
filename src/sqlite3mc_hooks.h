@@ -54,6 +54,16 @@ SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg);
 #define SQLITE3MC_ENCRYPT_DB      6   /* database file or WAL frame (3.31: mode 6) */
 #define SQLITE3MC_ENCRYPT_JOURNAL 7   /* rollback journal record (3.31: mode 7) */
 SQLITE_PRIVATE void* sqlite3mcPagerEncrypt(Pager* pPager, void* pData, Pgno pgno, int eTarget, int* pRc);
+
+/*
+** Rolling back: pager_playback_one_page() writes a rollback-journal record back
+** to the database file as it is stored, and decrypts it for the page cache.
+** sqlite3mcPagerOldJournalChecksum() recognizes the records of a hot journal
+** left by a version before the pager hooks.
+*/
+SQLITE_PRIVATE int sqlite3mcPagerOldJournalChecksum(Pager* pPager, Pgno pgno, const void* aData, u32 cksum);
+SQLITE_PRIVATE int sqlite3mcPagerPlaybackDecrypt(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl);
+SQLITE_PRIVATE int sqlite3mcPagerPlaybackWrite(Pager* pPager, Pgno pgno, void* aData, int isMainJrnl, i64 ofst);
 SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 
