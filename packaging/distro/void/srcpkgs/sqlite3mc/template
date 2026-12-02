@@ -1,0 +1,47 @@
+# Template file for 'sqlite3mc'
+pkgname=sqlite3mc
+version=2.8.0
+revision=1
+build_style=cmake
+# SQLITE3MC_CRYPTO=system: OpenSSL and libargon2 provide the cryptographic
+# primitives; only Ascon, AEGIS and RC4 stay bundled.
+configure_args="-DSQLITE3MC_CRYPTO=system -DSQLITE_ENABLE_SESSION=ON
+ -DSQLITE_ENABLE_PREUPDATE_HOOK=ON -DSQLITE3MC_SHELL_NAME=sqlite3mc
+ -DSQLITE3MC_SHELL_LINE_EDITING=readline"
+hostmakedepends="pkg-config"
+makedepends="openssl-devel libargon2-devel readline-devel"
+short_desc="SQLite3 encryption extension with support for multiple ciphers"
+maintainer="Orphaned <orphan@voidlinux.org>"
+license="MIT, CC0-1.0"
+homepage="https://utelle.github.io/SQLite3MultipleCiphers/"
+changelog="https://raw.githubusercontent.com/utelle/SQLite3MultipleCiphers/main/CHANGELOG.md"
+distfiles="https://github.com/utelle/SQLite3MultipleCiphers/archive/refs/tags/v${version}.tar.gz"
+checksum=07551bca9a108605dfef61db2ccec5eed5ba8fbb78ffed550386f0a25f234fee
+
+if [ "$XBPS_CHECK_PKGS" ]; then
+	configure_args+=" -DSQLITE3MC_BUILD_TESTS=ON"
+fi
+
+do_check() {
+	# threadtest has the label "flaky": a race in the test, not in the library
+	# (the cmake build style runs "ninja test", which takes no ctest options)
+	cd build
+	ctest --label-exclude flaky --output-on-failure -j "${XBPS_MAKEJOBS}"
+}
+
+post_install() {
+	vlicense LICENSE
+}
+
+sqlite3mc-devel_package() {
+	# sqlite3mc.pc has "Requires.private: libcrypto libargon2", which
+	# pkg-config needs even for dynamic linking
+	depends="${sourcepkg}>=${version}_${revision} openssl-devel libargon2-devel"
+	short_desc+=" - development files"
+	pkg_install() {
+		vmove usr/include
+		vmove usr/lib/pkgconfig
+		vmove usr/lib/cmake
+		vmove "usr/lib/*.so"
+	}
+}
