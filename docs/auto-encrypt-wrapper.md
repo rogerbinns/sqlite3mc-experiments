@@ -965,7 +965,7 @@ ASan+UBSan.**
 
 ### 12.2 Unchanged Python: `run-tests.py BUILDDIR WORKDIR`
 
-72 checks with `python3` and its `sqlite3` module from the distribution:
+74 checks with `python3` and its `sqlite3` module from the distribution:
 
 | area | checks |
 |---|---|
@@ -976,9 +976,10 @@ ASan+UBSan.**
 | no UI | encrypted: open refused with a reason; plaintext: write done with a warning; with `--encrypt=always`: write refused |
 | terminal | the prompt on a pty: echo off, names the file |
 | launcher | a statically linked SQLite program: warning, `--check` exits 1; child processes wrapped, `--no-children` |
+| no terminal | library and launcher errors land in `messages.log` (no display) |
 
-**Result: 72 passed, 0 failed.** The same suite against the ASan+UBSan build
-of the library (`TEST_PRELOAD=libasan.so`): **72 passed, 0 failed, no
+**Result: 74 passed, 0 failed.** The same suite against the ASan+UBSan build
+of the library (`TEST_PRELOAD=libasan.so`): **74 passed, 0 failed, no
 sanitizer report.**
 
 ### 12.3 GUI dialogs: `gui-tests.py BUILDDIR WORKDIR`
@@ -1043,7 +1044,8 @@ Results of the final run (300 crashes plus 43 re-runs after recovery):
 
 **343 consistent, 0 inconsistent.** The same against the ASan+UBSan build of
 the library, 30 crashes per mode: **69 consistent, 0 inconsistent**, no
-sanitizer report.
+sanitizer report. The re-run after the no-terminal changes: 349 and 71
+consistent, 0 inconsistent.
 
 ### 12.6 ABI: `make check-abi`
 
