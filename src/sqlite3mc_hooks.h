@@ -40,6 +40,12 @@ SQLITE_PRIVATE int sqlite3mcFileControlPragma(sqlite3*, const char*, int, void*)
 ** sqlite3mcPagerClose() frees it when the pager is closed.
 */
 SQLITE_PRIVATE void sqlite3mcPagerClose(Pager* pPager);
+
+/*
+** Reading a page: readDbPage() decrypts the page it read from the database
+** file or from a WAL frame.
+*/
+SQLITE_PRIVATE int sqlite3mcPagerDecrypt(PgHdr* pPg);
 SQLITE_PRIVATE void* sqlite3mcPagerCodec(PgHdr* pPg);
 SQLITE_PRIVATE int sqlite3mcPagerHasCodec(Pager* pPager);
 

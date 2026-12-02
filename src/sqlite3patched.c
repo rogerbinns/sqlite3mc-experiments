@@ -62094,6 +62094,8 @@ static int readDbPage(PgHdr *pPg){
       memcpy(&pPager->dbFileVers, dbFileVers, sizeof(pPager->dbFileVers));
     }
   }
+  /* sqlite3mc: decrypt the page (3.31: CODEC1(pPager, pPg->pData, pPg->pgno, 3, ...)) */
+  if( rc==SQLITE_OK ) rc = sqlite3mcPagerDecrypt(pPg);
   PAGER_INCR(sqlite3_pager_readdb_count);
   PAGER_INCR(pPager->nRead);
   IOTRACE(("PGIN %p %d\n", pPager, pPg->pgno));
