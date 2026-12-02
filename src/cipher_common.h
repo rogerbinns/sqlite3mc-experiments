@@ -148,7 +148,6 @@ typedef struct _Codec
   unsigned char m_page[SQLITE_MAX_PAGE_SIZE + 24];
   int           m_pageSize;
   int           m_reserved;
-  int           m_lastError;
   int           m_hasKeySalt;
   unsigned char m_keySalt[KEYSALT_LENGTH];
   /*
@@ -227,17 +226,11 @@ SQLITE_PRIVATE int sqlite3mcHasReadCipher(Codec* codec);
 
 SQLITE_PRIVATE int sqlite3mcHasWriteCipher(Codec* codec);
 
-SQLITE_PRIVATE BtShared* sqlite3mcGetBtShared(Codec* codec);
-
-SQLITE_PRIVATE int sqlite3mcGetPageSize(Codec* codec);
-
 SQLITE_PRIVATE int sqlite3mcGetReadReserved(Codec* codec);
 
 SQLITE_PRIVATE int sqlite3mcGetWriteReserved(Codec* codec);
 
 SQLITE_PRIVATE unsigned char* sqlite3mcGetPageBuffer(Codec* codec);
-
-SQLITE_PRIVATE int sqlite3mcGetLegacyReadCipher(Codec* codec);
 
 SQLITE_PRIVATE int sqlite3mcGetLegacyWriteCipher(Codec* codec);
 
@@ -251,8 +244,6 @@ SQLITE_PRIVATE int sqlite3mcGetReservedWriteCipher(Codec* codec);
 
 SQLITE_PRIVATE int sqlite3mcReservedEqual(Codec* codec);
 
-SQLITE_PRIVATE void sqlite3mcSetCodecLastError(Codec* codec, int error);
-SQLITE_PRIVATE int sqlite3mcGetCodecLastError(Codec* codec);
 
 SQLITE_PRIVATE unsigned char* sqlite3mcGetSaltWriteCipher(Codec* codec);
 

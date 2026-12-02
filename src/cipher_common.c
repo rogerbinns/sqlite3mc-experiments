@@ -358,7 +358,6 @@ sqlite3mcCodecInit(Codec* codec)
     memset(codec->m_page, 0, sizeof(codec->m_page));
     codec->m_pageSize = 0;
     codec->m_reserved = 0;
-    codec->m_lastError = SQLITE_OK;
     codec->m_hasKeySalt = 0;
     memset(codec->m_keySalt, 0, sizeof(codec->m_keySalt));
     codec->m_hasKeyId = 0;
@@ -574,22 +573,6 @@ sqlite3mcHasWriteCipher(Codec* codec)
   return codec->m_hasWriteCipher;
 }
 
-SQLITE_PRIVATE BtShared*
-sqlite3mcGetBtShared(Codec* codec)
-{
-  return codec->m_btShared;
-}
-
-SQLITE_PRIVATE int
-sqlite3mcGetPageSize(Codec* codec)
-{
-  /*
-  ** Use the pager's page size: during hot journal playback the pager takes the page size
-  ** from the journal header before page 1 (and thus BtShared->pageSize) is known.
-  */
-  return (codec->m_btShared->pPager != NULL) ? codec->m_btShared->pPager->pageSize : codec->m_btShared->pageSize;
-}
-
 SQLITE_PRIVATE int
 sqlite3mcGetReadReserved(Codec* codec)
 {
@@ -606,13 +589,6 @@ SQLITE_PRIVATE unsigned char*
 sqlite3mcGetPageBuffer(Codec* codec)
 {
   return &codec->m_page[4];
-}
-
-SQLITE_PRIVATE int
-sqlite3mcGetLegacyReadCipher(Codec* codec)
-{
-  int legacy = (codec->m_hasReadCipher  && codec->m_readCipher != NULL) ? globalCodecDescriptorTable[codec->m_readCipherType - 1].m_getLegacy(codec->m_readCipher) : 0;
-  return legacy;
 }
 
 SQLITE_PRIVATE int
@@ -664,21 +640,6 @@ sqlite3mcReservedEqual(Codec* codec)
   int readReserved  = (codec->m_hasReadCipher  && codec->m_readCipher  != NULL) ? globalCodecDescriptorTable[codec->m_readCipherType-1].m_getReserved(codec->m_readCipher)   : -1;
   int writeReserved = (codec->m_hasWriteCipher && codec->m_writeCipher != NULL) ? globalCodecDescriptorTable[codec->m_writeCipherType-1].m_getReserved(codec->m_writeCipher) : -1;
   return (readReserved == writeReserved);
-}
-
-SQLITE_PRIVATE void
-sqlite3mcSetCodecLastError(Codec* codec, int error)
-{
-  if (codec)
-  {
-    codec->m_lastError = error;
-  }
-}
-
-SQLITE_PRIVATE int
-sqlite3mcGetCodecLastError(Codec* codec)
-{
-  return codec ? codec->m_lastError : SQLITE_OK;
 }
 
 SQLITE_PRIVATE unsigned char*
@@ -741,7 +702,6 @@ sqlite3mcCodecCopy(Codec* codec, Codec* other)
 #endif
   codec->m_btShared = other->m_btShared;
 
-  codec->m_lastError = SQLITE_OK;
 
   /* The copy is used for another database file: remember which key material it came from */
   codec->m_hasKeyId = 0;
