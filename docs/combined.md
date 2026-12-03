@@ -235,7 +235,7 @@ Not re-run on `combined`: SQLite's Tcl test suite, the formal models, TSan,
 the cross-architecture builds (s390x and the rest), the BSD VMs and the other
 distributions' packages, the wrapper's podman application tests and its
 FreeBSD test. On a Mac, `combined` ran up to 09406c6 (section 1.4); the
-dialog icon change of e6569eb has not been seen there.
+dialog icon change of e6569eb was checked there at 41a5203 (run-tests 95 passed).
 
 ## 4. Open issues
 
