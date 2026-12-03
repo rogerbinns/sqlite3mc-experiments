@@ -25,7 +25,8 @@ conflicts were resolved, what had to be adapted, and the test results.
 | 22dadb7 | CMake and Debian symbols: the hooks of the auto-encrypt-wrapper branch |
 | 2c1d6bf | design notes: this file, and the places where the notes of the four branches contradicted each other |
 | 76954bd | merge of `auto-encrypt-wrapper` again, for its macOS fixes (section 1.4) |
-| (the commit of this paragraph) | this note: section 1.4 and the wrapper's test results |
+| b2f0ed5 | this note: section 1.4 and the wrapper's test results |
+| 07b14ae, e64dea3, e6569eb | merges of `auto-encrypt-wrapper` for the fixes of the second, third and fourth Mac runs (section 1.4); each followed by a commit of this note |
 
 The merge commits contain only the conflict resolutions. Everything that a
 merge made necessary but that is not a conflict resolution is a separate
@@ -160,6 +161,18 @@ preload variables in the stub. Now the process the launcher started (by its
 id, which exec keeps) stays wrapped, and its children switch themselves off
 (52437dd, merged in e64dea3). A new check reproduces it on Linux.
 
+A fourth Mac run (09406c6, in the GUI session) passed everything: Cancel
+without a second alert, the buttons and their keys, opening the app,
+dropping programs on it, a launcher with the program's icon, the "Run
+anyway?" question and the exit warning for a program with its own SQLite, and
+a program linking `/usr/lib/libsqlite3.dylib` (shared cache) wrapped. A
+quarantined copy of the app is refused by Gatekeeper, as expected for an ad
+hoc signature (now in the wrapper's notes). It left two interface notes,
+fixed in 403fc19 and merged in e6569eb: dialogs of a program started from
+Finder had no keyboard focus (every osascript call now starts with
+`activate`), and the exit warning showed osascript's generic folder icon. That
+fix is not yet back on the Mac.
+
 ## 2. Disruption of SQLite
 
 Counted as in `docs/pager-hooks.md`, section 5 (blocks of a `diff -U0`
@@ -215,8 +228,8 @@ way (H4; the documented cross-version limitations).
 Not re-run on `combined`: SQLite's Tcl test suite, the formal models, TSan,
 the cross-architecture builds (s390x and the rest), the BSD VMs and the other
 distributions' packages, the wrapper's podman application tests and its
-FreeBSD test. Nothing of `combined` has run on a Mac since the fixes of
-section 1.4.
+FreeBSD test. On a Mac, `combined` ran up to 09406c6 (section 1.4); the
+dialog fix of e6569eb has not.
 
 ## 4. Open issues
 
