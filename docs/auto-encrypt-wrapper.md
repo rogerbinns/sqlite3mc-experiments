@@ -298,7 +298,8 @@ Two things found there:
   two processes through a file or pipe, and it was still not certain
   (section 13, point 7);
 - `display alert` showed osascript's own icon, a generic folder: now
-  `display dialog ... with icon caution`/`stop` (not yet seen on the Mac).
+  `display dialog ... with icon caution`/`stop` (the exit warning checked
+  on the Mac with 41a5203 of `combined`; run-tests 95 passed there too).
 
 **Gatekeeper.** The app is signed ad hoc and not notarized. Built locally it
 has no quarantine flag and opens without a question. A downloaded copy (with
