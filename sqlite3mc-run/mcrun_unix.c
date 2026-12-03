@@ -1129,10 +1129,14 @@ static int mcGuiChoice(const McUiRequest* req, int* pChoice)
   }
   if (strcmp(zGui, "osascript") == 0)
   {
+    /* With keyboard navigation on, macOS puts the focus ring on the first
+    ** button, so Space answers it: make that the harmless "Not now" (asked
+    ** again later), not "Never". Return is Encrypt, Escape is Not now. */
     argv[i++] = "osascript";
     argv[i++] = "-e"; argv[i++] = "on run argv";
     argv[i++] = "-e"; argv[i++] = "button returned of (display dialog (item 1 of argv) with title (item 2 of argv) "
-                                  "buttons {\"Never\", \"Not now\", \"Encrypt\"} default button \"Encrypt\")";
+                                  "buttons {\"Not now\", \"Never\", \"Encrypt\"} default button \"Encrypt\" "
+                                  "cancel button \"Not now\")";
     argv[i++] = "-e"; argv[i++] = "end run";
     argv[i++] = req->zText; argv[i++] = req->zTitle; argv[i] = NULL;
     rc = mcRunLine(argv, out, sizeof(out), &n, &status);
