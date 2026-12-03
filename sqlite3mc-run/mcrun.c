@@ -105,19 +105,32 @@ static void mcLog(const char* zFormat, ...)
 ** terminal (the launchers set SQLITE3MC_RUN_GUI_ERRORS=1 then), they are also
 ** shown in a dialog and written to a log file: standard error goes nowhere.
 */
-static void mcWarn(const char* zFormat, ...)
+static void mcWarnV(int bDialog, const char* zFormat, va_list ap)
 {
-  char* zMsg;
-  va_list ap;
-  va_start(ap, zFormat);
-  zMsg = sqlite3_vmprintf(zFormat, ap);
-  va_end(ap);
+  char* zMsg = sqlite3_vmprintf(zFormat, ap);
   if (zMsg != NULL)
   {
     mcOsMessage(zMsg);
-    if (cfg.guiErrors) mcOsNotify(zMsg);
+    if (cfg.guiErrors) mcOsNotify(zMsg, bDialog);
   }
   sqlite3_free(zMsg);
+}
+
+static void mcWarn(const char* zFormat, ...)
+{
+  va_list ap;
+  va_start(ap, zFormat);
+  mcWarnV(1, zFormat, ap);
+  va_end(ap);
+}
+
+/* As mcWarn, but never a dialog: for the result of the user's own Cancel */
+static void mcWarnNoDialog(const char* zFormat, ...)
+{
+  va_list ap;
+  va_start(ap, zFormat);
+  mcWarnV(0, zFormat, ap);
+  va_end(ap);
 }
 
 /* ------------------------------------------------------------ cipher specs */
@@ -756,6 +769,7 @@ static int mcKeyHook(void* pArg, sqlite3* db, const char* zSchema, const char* z
   McFile* f;
   McSpec spec;
   int nHead, rc, attempt, journal;
+  int cancelled = 0;   /* the user pressed Cancel at the password prompt */
   long long size;
   unsigned char* pw = NULL;
   int nPw = 0;
@@ -864,6 +878,7 @@ static int mcKeyHook(void* pArg, sqlite3* db, const char* zSchema, const char* z
       }
       if (ui == MC_UI_CANCEL)
       {
+        cancelled = 1;
         *pzErrMsg = sqlite3_mprintf("sqlite3mc-run: password entry for '%s' cancelled", zFile);
         rc = SQLITE_NOTADB;
         break;
@@ -904,7 +919,13 @@ static int mcKeyHook(void* pArg, sqlite3* db, const char* zSchema, const char* z
     rc = mcKeyConnection(db, zSchema, &spec, pw, nPw);
   }
   sqlite3_mutex_leave(mcPromptMutex());
-  if (rc != SQLITE_OK && *pzErrMsg != NULL) mcWarn("%s", *pzErrMsg);
+  if (rc != SQLITE_OK && *pzErrMsg != NULL)
+  {
+    /* After the user pressed Cancel, a dialog saying so only repeats what they
+    ** just did (and outlives the program on macOS): standard error is enough */
+    if (cancelled) mcWarnNoDialog("%s", *pzErrMsg);
+    else mcWarn("%s", *pzErrMsg);
+  }
   return rc;
 }
 
@@ -1194,7 +1215,9 @@ static int mcWriteHook(void* pArg, sqlite3* db, const char* zSchema, const char*
                                                               : "there is no way to ask for a password");
         return SQLITE_AUTH;
       }
-      mcWarn("sqlite3mc-run: '%s' stays unencrypted for now", zFile);
+      /* no dialog when the user cancelled: they know (as in mcKeyHook) */
+      if (ui == MC_UI_CANCEL) mcWarnNoDialog("sqlite3mc-run: '%s' stays unencrypted for now", zFile);
+      else mcWarn("sqlite3mc-run: '%s' stays unencrypted for now", zFile);
       sqlite3_mutex_enter(mcStoreMutex());
       f = mcGetFile(&id);
       if (f) f->decision = MC_DECIDE_LATER;
@@ -1429,7 +1452,7 @@ int mcRunExitCheck(void)
              mcOsProgramName(), mcOsPid(), zOther,
              always ? " Exit status 125 (--encrypt=always)." : "");
     mcOsMessage(zMsg);
-    if (guiErrors) mcOsNotify(zMsg);
+    if (guiErrors) mcOsNotify(zMsg, 1);
     return always ? MC_EXIT_NOT_WRAPPED : 0;
   }
   if (verbose && mcEnvInt("SQLITE3MC_RUN_PID", -1) == mcOsPid())

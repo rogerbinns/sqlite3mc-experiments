@@ -74,9 +74,11 @@ void mcOsMessage(const char* zMsg);
 ** Show a warning or error to a user who has no terminal: a dialog that does
 ** not block the program where possible (zenity, kdialog, yad, osascript; a
 ** message box on Windows), else a desktop notification; always appended to
-** a log file (messages.log in the user's state directory).
+** a log file (messages.log in the user's state directory). With bDialog 0,
+** only the log file (used after the user pressed Cancel: telling them in a
+** dialog only repeats what they just did).
 */
-void mcOsNotify(const char* zMsg);
+void mcOsNotify(const char* zMsg, int bDialog);
 
 /* Called once at initialization: register exit handler etc. */
 void mcOsInit(void (*xAtExit)(void));
