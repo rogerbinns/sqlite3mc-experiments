@@ -53,6 +53,14 @@ void mcOsZero(void* p, size_t n);
 /* Value of an environment variable (UTF-8), or NULL */
 const char* mcOsGetenv(const char* zName);
 
+/*
+** Was the library loaded with SQLITE3MC_RUN=1 in the environment (set by the
+** launcher)? Not the same as mcOsGetenv("SQLITE3MC_RUN"): for --no-children
+** the platform part removes the variable from the environment when the
+** library is loaded, so that programs the application starts don't see it.
+*/
+int mcOsRunRequested(void);
+
 /* Short name of the running program, for prompts */
 const char* mcOsProgramName(void);
 

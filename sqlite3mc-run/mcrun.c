@@ -9,7 +9,8 @@
 ** sqlite3mc_key_hook and sqlite3mc_plaintext_write_hook (src/codechooks.c).
 **
 ** It is activated by SQLITE3MC_RUN=1 in the environment, which the launcher
-** sets. Without it the library behaves like plain SQLite3 Multiple Ciphers.
+** sets (see mcOsRunRequested). Without it the library behaves like plain
+** SQLite3 Multiple Ciphers.
 **
 ** - Key hook: when the application opens or attaches a database file whose
 **   header is not the plaintext SQLite header, ask for the password, find
@@ -1139,7 +1140,7 @@ SQLITE_API const char* sqlite3_sourceid(void)
   static int checked = 0;
   if (!checked)
   {
-    const char* z = mcOsGetenv("SQLITE3MC_RUN") ? mcOsGetenv("SQLITE3MC_RUN_SOURCEID") : NULL;
+    const char* z = mcOsRunRequested() ? mcOsGetenv("SQLITE3MC_RUN_SOURCEID") : NULL;
     zCompat = (z != NULL && strlen(z) >= 60) ? z : NULL;
     checked = 1;
   }
@@ -1168,8 +1169,7 @@ int sqlite3mc_run_init(const char* zArg)
   const char* z;
   (void) zArg;
   if (cfg.active) return SQLITE_OK;   /* initialized again after sqlite3_shutdown */
-  z = mcOsGetenv("SQLITE3MC_RUN");
-  if (z == NULL || strcmp(z, "1") != 0) return SQLITE_OK;
+  if (!mcOsRunRequested()) return SQLITE_OK;
 
   cfg.verbose = mcEnvInt("SQLITE3MC_RUN_VERBOSE", 0);
   cfg.maxTries = mcEnvInt("SQLITE3MC_RUN_TRIES", 3);

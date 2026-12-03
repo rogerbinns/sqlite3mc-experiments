@@ -481,6 +481,10 @@ print(r.stdout.strip() or 'ERR')
     check(w.out.strip() == "4" and len(w.asks) == 1, "child wrapped, asked once", w.err)
     w = run_wrapped(py_app(app), answers="childpw", opts=["--no-children"])
     check(w.out.strip() == "ERR" and len(w.asks) == 0, "--no-children: child uses the system SQLite", w.out + w.err)
+    # The library removes SQLITE3MC_RUN from the environment for the children:
+    # the program itself must stay wrapped
+    w = run_wrapped(py_app(READ_APP) + [p], answers="childpw", opts=["--no-children"])
+    check(w.out.strip() == "4" and len(w.asks) == 1, "--no-children: the program itself is still wrapped", w.out + w.err)
 
 
 def test_no_terminal_messages():

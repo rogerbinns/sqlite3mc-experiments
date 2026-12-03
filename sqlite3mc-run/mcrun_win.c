@@ -279,6 +279,13 @@ void mcOsInit(void (*xAtExit)(void))
   atexit(xAtExit);
 }
 
+/* Windows does not wrap child processes, so the variable is never removed */
+int mcOsRunRequested(void)
+{
+  const char* z = mcOsGetenv("SQLITE3MC_RUN");
+  return z != NULL && strcmp(z, "1") == 0;
+}
+
 /* ------------------------------------------------------------------ askpass */
 
 /* Append an argument to a command line, quoted as CommandLineToArgvW expects */

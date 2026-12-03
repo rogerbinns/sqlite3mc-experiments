@@ -171,10 +171,24 @@ void mcOsInit(void (*xAtExit)(void))
 */
 static void mcStripPreload(const char* zVar, const char* zLib, char* zOut, size_t nOut);
 
+static int mcRunRequested = 0;   /* SQLITE3MC_RUN=1 when the library was loaded */
+
+int mcOsRunRequested(void)
+{
+  return mcRunRequested;
+}
+
 __attribute__((constructor)) static void mcRunConstructor(void)
 {
+  const char* zRun = getenv("SQLITE3MC_RUN");
   const char* zChildren = getenv("SQLITE3MC_RUN_CHILDREN");
-  if (zChildren != NULL && strcmp(zChildren, "0") == 0 && getenv("SQLITE3MC_RUN") != NULL)
+  /*
+  ** Remember the request before it is removed from the environment below:
+  ** sqlite3mc_run_init runs later, at the program's first SQLite call, and
+  ** must still activate the hooks in this process.
+  */
+  mcRunRequested = (zRun != NULL && strcmp(zRun, "1") == 0);
+  if (zChildren != NULL && strcmp(zChildren, "0") == 0 && zRun != NULL)
   {
 #ifdef __APPLE__
     static const char* const vars[] = { "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", NULL };
