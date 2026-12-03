@@ -141,6 +141,17 @@ had added `test_hot_journal` and the branch `test_choice_answers` and
 `test_own_sqlite`; the resolution keeps all three. `mcrun.c` merged without a
 conflict: the fixes don't touch `mcJournalState` and the probes of 6441d98.
 
+A second Mac run (the osascript dialogs in a GUI session, and CMake with
+system and bundled crypto: 18/18 tests each against OpenSSL 4.1.1) passed and
+left two interface notes, fixed on `auto-encrypt-wrapper` and merged in
+07b14ae without conflicts:
+- after the user pressed Cancel, a second alert said "cancelled" and stayed
+  up after the program ended: the results of a Cancel now go to the log only,
+  on every platform (4cd93ad);
+- in the "encrypt now?" dialog the focus ring was on "Never", so Space chose
+  it: the buttons are now Not now, Never, Encrypt, and Escape is Not now
+  (6f3ede7).
+
 ## 2. Disruption of SQLite
 
 Counted as in `docs/pager-hooks.md`, section 5 (blocks of a `diff -U0`
@@ -183,7 +194,7 @@ after the second merge, on 76954bd and on `auto-encrypt-wrapper` at 2c20015
 | `gui-tests.py` (zenity, kdialog, pinentry under Xvfb) | 12 passed | = |
 | `desktop-tests.py` (Xvfb) | 34 passed | = |
 | `macos-bundle-test.sh` (stand-ins on Linux) | 18 passed | = |
-| `wine-tests.py` (wine, mingw-w64 build) | 29 passed | = |
+| `wine-tests.py` (wine, mingw-w64 build) | 30 passed | = |
 | old hot journals through `sqlite3mc-run` (`oldjournal-wrapper.sh`, 5 fixtures, right password / wrong one first) | 5 of 5 / 5 of 5 rolled back correctly | `auto-encrypt-wrapper`: 5/5, 5/5; the merge commit 02d5927 before the adaptation: 0/5, 0/5 |
 | Debian package (`debian:testing`, podman): build with `ctest -LE flaky`, lintian, install next to `sqlite3`, smoke test, autopkgtest | 18 of 18 tests; lintian: only the overridden tags; smoke test OK; autopkgtest PASS, PASS | `distro-packaging`: 16/16, same lintian result, smoke test OK, PASS, PASS |
 | Fedora package (`fedora:latest`, podman): build with `%ctest`, rpmlint, install, smoke test | 18 of 18 tests; rpmlint 0 errors, 0 warnings; smoke test OK | `distro-packaging`: 16/16, rpmlint 0 errors, 0 warnings, smoke test OK |
