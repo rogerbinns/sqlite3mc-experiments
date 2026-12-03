@@ -152,6 +152,14 @@ left two interface notes, fixed on `auto-encrypt-wrapper` and merged in
   it: the buttons are now Not now, Never, Encrypt, and Escape is Not now
   (6f3ede7).
 
+A third Mac run (95 tests of `run-tests.py` now run there) found that
+`--no-children` left the program itself unwrapped when it reaches the real
+program through exec: Homebrew's `python3` is such a stub, and `/usr/bin/env`
+or a script ending in exec do the same on Linux. The library removed its
+preload variables in the stub. Now the process the launcher started (by its
+id, which exec keeps) stays wrapped, and its children switch themselves off
+(52437dd, merged in e64dea3). A new check reproduces it on Linux.
+
 ## 2. Disruption of SQLite
 
 Counted as in `docs/pager-hooks.md`, section 5 (blocks of a `diff -U0`
@@ -187,8 +195,8 @@ after the second merge, on 76954bd and on `auto-encrypt-wrapper` at 2c20015
 | crypto backends: `cryptotest` (known-answer tests), `aestest`, `rekeytest`, `crashtest` and the SQL scripts, 11 backend configurations | all pass; the same number of checks per backend | `external-crypto`: = |
 | `xcompat` between `combined` (`system`) and `main` (bundled), 32 configurations, both directions | 0 failures (65 / 193 / 65 checks) | `external-crypto` (`system`) against `main`: = |
 | `hooktest`, ASan+UBSan | 38 passed | `auto-encrypt-wrapper` = |
-| `run-tests.py` (python3 through the wrapper) | 95 passed, 0 failed | 90/0 (the 5 more are the hot-journal test of 6441d98) |
-| `run-tests.py`, ASan+UBSan library | 95 passed, 0 failed, no sanitizer report | 90/0 |
+| `run-tests.py` (python3 through the wrapper) | 96 passed, 0 failed | 91/0 (the 5 more are the hot-journal test of 6441d98) |
+| `run-tests.py`, ASan+UBSan library | 96 passed, 0 failed, no sanitizer report | 91/0 |
 | `crash-test.py`, 150 + 150 kills during encrypt-on-first-write | 350 consistent, 0 inconsistent | 350 / 0 (the count depends on the random re-runs) |
 | `crash-test.py`, ASan, 30 + 30 | 70 consistent, 0 inconsistent | 70 / 0 |
 | `gui-tests.py` (zenity, kdialog, pinentry under Xvfb) | 12 passed | = |
