@@ -704,6 +704,13 @@ print(r.stdout.strip() or 'ERR')
     # the program itself must stay wrapped
     w = run_wrapped(py_app(READ_APP) + [p], answers="childpw", opts=["--no-children"])
     check(w.out.strip() == "4" and len(w.asks) == 1, "--no-children: the program itself is still wrapped", w.out + w.err)
+    # The program may reach the real program through exec, keeping its process id: Homebrew's python3 on macOS
+    # is a stub that execs Python.app (the case above there), and /usr/bin/env or a script ending in exec do
+    # the same. The real program must still be wrapped. (On macOS /bin/sh is SIP-protected: not tried there.)
+    if sys.platform != "darwin":
+        w = run_wrapped(["/bin/sh", "-c", 'exec "$0" "$@"'] + py_app(READ_APP) + [p], answers="childpw",
+                        opts=["--no-children"])
+        check(w.out.strip() == "4" and len(w.asks) == 1, "--no-children: still wrapped after an exec", w.out + w.err)
 
 
 def test_no_terminal_messages():
@@ -716,7 +723,7 @@ def test_no_terminal_messages():
     extra = {"SQLITE3MC_RUN_GUI_ERRORS": "", "XDG_STATE_HOME": state}
     w = run_wrapped(py_app(READ_APP) + [p], ui_askpass=False, env_extra=extra)
     text = open(log).read() if os.path.exists(log) else ""
-    check(w.rc != 0 and "no way to ask for the password" in text and "python3" in text,
+    check(w.rc != 0 and "no way to ask for the password" in text and "python" in text.lower(),
           "library error logged to messages.log", text[-300:])
     w = run_wrapped(["no-such-program-xyz"], env_extra=extra)
     text = open(log).read() if os.path.exists(log) else ""
