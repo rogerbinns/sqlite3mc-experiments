@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """
-Tests of sqlite3mc-run on Linux with real, unchanged programs (python3 here;
-the sqlite3 CLI, Tcl, PHP, Ruby and Perl in podman-apps.sh; GUI dialogs in
-gui-tests.py; crashes in crash-test.py).
+Tests of sqlite3mc-run with real, unchanged programs (python3 here; the
+sqlite3 CLI, Tcl, PHP, Ruby and Perl in podman-apps.sh; GUI dialogs in
+gui-tests.py; crashes in crash-test.py). Linux, the BSDs and macOS.
 
 Usage: run-tests.py BUILDDIR WORKDIR [test-name-substring...]
 
-BUILDDIR holds libsqlite3.so.0 and sqlite3mc-run (make BUILDDIR=...).
-WORKDIR is created; use a tmpfs. Prints one line per check and a summary;
-exit status 1 if a check failed.
+BUILDDIR holds libsqlite3.so.0 (macOS: libsqlite3.dylib) and sqlite3mc-run
+(make BUILDDIR=...). WORKDIR is created; use a tmpfs. Prints one line per
+check and a summary; exit status 1 if a check failed, 77 if the tests can't
+run (see preflight).
+
+On macOS the Python running this script is the one tested, so it must accept
+the DYLD_* variables and load SQLite as a library: Homebrew's python3 does;
+/usr/bin/python3 (System Integrity Protection) and the python.org Python
+(SQLite inside its _sqlite3 module) don't, and the run stops with a reason.
+No dialog is shown: osascript is replaced by a stand-in that fails, as
+without a GUI session.
 """
 
 import os
@@ -25,7 +33,7 @@ DARWIN = sys.platform == "darwin"
 BUILD = os.path.abspath(sys.argv[1])
 WORK = os.path.abspath(sys.argv[2])
 ONLY = sys.argv[3:]
-LIB = os.path.join(BUILD, "libsqlite3.so.0")
+LIB = os.path.join(BUILD, "libsqlite3.dylib" if DARWIN else "libsqlite3.so.0")
 RUN = os.path.join(BUILD, "sqlite3mc-run")
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASKPASS = os.path.join(WORK, "askpass-test")
@@ -45,27 +53,60 @@ def check(cond, what, detail=""):
         print(f"  FAIL {what} {detail}")
 
 
+# The variable that preloads a library (what the launcher sets, see sqlite3mc-run.in)
+PRELOAD = "DYLD_INSERT_LIBRARIES" if DARWIN else "LD_PRELOAD"
+STUBS = os.path.join(WORK, "stubs")
+
+
 def base_env():
     env = dict(os.environ)
     for k in list(env):
-        if k.startswith("SQLITE3MC_") or k in ("LD_PRELOAD", "DISPLAY", "WAYLAND_DISPLAY"):
+        if k.startswith("SQLITE3MC_") or k in ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+                                               "DISPLAY", "WAYLAND_DISPLAY"):
             del env[k]
     env["SQLITE3MC_RUN_DECISIONS"] = os.path.join(WORK, "decisions")
     env["SQLITE3MC_RUN_GUI_ERRORS"] = "0"     # messages on stderr only (the tests read them there)
+    if DARWIN:
+        # Without DISPLAY a Linux run has no GUI. On macOS osascript is always there: the library
+        # gets a GUI helper that does not exist (no GUI to ask with), and osascript in PATH is a
+        # stand-in that fails, for the launcher's dialogs and the library's notifications.
+        env["SQLITE3MC_RUN_GUI"] = "sqlite3mc-test-no-gui"
+        env["PATH"] = STUBS + os.pathsep + env.get("PATH", "")
     if os.environ.get("TEST_PRELOAD"):
-        env["LD_PRELOAD"] = os.environ["TEST_PRELOAD"]   # e.g. the ASan runtime for a sanitizer build
+        env[PRELOAD] = os.environ["TEST_PRELOAD"]   # e.g. the ASan runtime for a sanitizer build
     return env
 
 
 def mc_python(code, cwd=None):
     """Run python code with the SQLite3 Multiple Ciphers library, hooks inactive."""
     env = base_env()
-    env["LD_PRELOAD"] = LIB + (":" + os.environ["TEST_PRELOAD"] if os.environ.get("TEST_PRELOAD") else "")
+    env[PRELOAD] = LIB + (":" + os.environ["TEST_PRELOAD"] if os.environ.get("TEST_PRELOAD") else "")
+    if DARWIN:
+        env["DYLD_LIBRARY_PATH"] = BUILD   # replaces libsqlite3.dylib / libsqlite3.0.dylib by leaf name
     r = subprocess.run([sys.executable, "-c", code], env=env, cwd=cwd or WORK,
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError(f"mc_python failed: {r.stderr}")
     return r.stdout
+
+
+def preflight():
+    """The tests create and read encrypted databases with this Python and our library (mc_python),
+    and run this Python through the launcher. Returns None, or why that can't work here."""
+    if not os.path.exists(LIB):
+        return f"{LIB} is missing (make BUILDDIR=...{' OS=Darwin' if DARWIN else ''})"
+    try:
+        out = mc_python("import sqlite3; print(sqlite3.connect(':memory:').execute('select sqlite3mc_version()').fetchone()[0])")
+    except RuntimeError:
+        out = ""
+    if "Multiple Ciphers" not in out:
+        why = f"{sys.executable} does not use {LIB} when it is preloaded"
+        if DARWIN:
+            why += (" (System Integrity Protection or the hardened runtime remove DYLD_* variables, e.g. for"
+                    " /usr/bin/python3; or its sqlite3 module contains SQLite, e.g. the python.org Python):"
+                    " run this script with Homebrew's python3")
+        return why
+    return None
 
 
 def create_db(path, pragmas=(), key=None, rows=50, wal=False, blob=100):
@@ -534,7 +575,8 @@ def test_own_sqlite():
             os.remove(f)
     w = run_wrapped(app, answers="encrypt|x|x")
     check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 1, "module: runs, database plaintext, nothing asked", w.err[-300:])
-    check("did not use SQLite3 Multiple Ciphers" in w.err and lib in w.err and "NOT encrypted" in w.err,
+    # The name only: macOS may report the path with symbolic links resolved (/private/var/...)
+    check("did not use SQLite3 Multiple Ciphers" in w.err and os.path.basename(lib) in w.err and "NOT encrypted" in w.err,
           "module: warning at exit names the file", w.err[-400:])
     os.remove(p)
     w = run_wrapped(app, opts=["--encrypt=always"])
@@ -551,11 +593,16 @@ def test_own_sqlite():
           f"rc={w.rc} {w.err[-300:]}")
     # A Python whose sqlite3 module has SQLite inside: a stand-in interpreter that answers the
     # launcher's question for the module's path with the library above
+    # (a program, not a #! script: on macOS the script's /bin/sh would be refused first, for SIP)
     fake = os.path.join(WORK, "fakepy", "python3")
     os.makedirs(os.path.dirname(fake), exist_ok=True)
-    with open(fake, "w") as f:
-        f.write(f"#!/bin/sh\n[ \"$1\" = -I ] && echo {lib}\nexit 0\n")
-    os.chmod(fake, 0o755)
+    with open(fake + ".c", "w") as f:
+        f.write('#include <stdio.h>\n#include <string.h>\n'
+                f'int main(int argc, char** argv) {{ if (argc > 1 && strcmp(argv[1], "-I") == 0) puts("{lib}"); return 0; }}\n')
+    r = subprocess.run(["cc", fake + ".c", "-o", fake], capture_output=True, text=True)
+    if r.returncode != 0:
+        check(False, "build a stand-in Python", r.stderr[-300:])
+        return
     r = subprocess.run([RUN, "--check", fake], capture_output=True, text=True, env=base_env())
     check(r.returncode == 1 and "its sqlite3 module" in r.stderr and "contains its own copy" in r.stderr,
           "Python with a static sqlite3 module: --check warns, exits 1", r.stderr[-300:])
@@ -612,6 +659,15 @@ TESTS = [test_detect, test_once_per_file, test_wrong_password, test_cancel, test
 
 def main():
     os.makedirs(WORK, exist_ok=True)
+    if DARWIN:
+        os.makedirs(STUBS, exist_ok=True)
+        with open(os.path.join(STUBS, "osascript"), "w") as f:
+            f.write("#!/bin/sh\necho 'osascript stand-in (run-tests.py): no GUI' >&2\nexit 1\n")
+        os.chmod(os.path.join(STUBS, "osascript"), 0o755)
+    why = preflight()
+    if why:
+        print(f"SKIP: {why}")
+        sys.exit(77)
     r = subprocess.run(["cc", "-O1", "-o", ASKPASS, os.path.join(HERE, "askpass-test.c")], capture_output=True, text=True)
     if r.returncode != 0:
         print(r.stderr)
