@@ -23,7 +23,9 @@ conflicts were resolved, what had to be adapted, and the test results.
 | 02d5927 | merge of `auto-encrypt-wrapper` |
 | 6441d98 | sqlite3mc-run: probe a database with an old hot journal without touching it |
 | 22dadb7 | CMake and Debian symbols: the hooks of the auto-encrypt-wrapper branch |
-| (the commit of this note) | design notes: this file, and the places where the notes of the four branches contradicted each other |
+| 2c1d6bf | design notes: this file, and the places where the notes of the four branches contradicted each other |
+| 76954bd | merge of `auto-encrypt-wrapper` again, for its macOS fixes (section 1.4) |
+| (the commit of this paragraph) | this note: section 1.4 and the wrapper's test results |
 
 The merge commits contain only the conflict resolutions. Everything that a
 merge made necessary but that is not a conflict resolution is a separate
@@ -116,6 +118,29 @@ file, which `distro-packaging` wrote before they existed.
   (section 8 and open question 3).
 - `docs/distro-packaging.md`: the CTest list (section 6, section 11).
 
+### 1.4 The wrapper's macOS fixes (second merge of `auto-encrypt-wrapper`)
+
+A first run on a Mac (macOS 27.2.1, arm64) of `combined` at 2c1d6bf found
+problems in `sqlite3mc-run`; they were fixed on `auto-encrypt-wrapper`
+(`docs/auto-encrypt-wrapper.md`, sections 1.3, 4.2 and 4.4) and merged again
+in 76954bd:
+- `--no-children` switched the wrapper off in the program itself (found
+  while looking into the next item; Linux too);
+- a program using a SQLite of its own (the python.org Python, whose
+  `_sqlite3` has SQLite inside) stayed plaintext without a message: now
+  checked before the start and at the program's exit, with exit status 125
+  or no start at all under `--encrypt=always`;
+- an askpass program's unknown answer to the encrypt question is warned
+  about;
+- the app's Info.plist lost our `NSAppleEventsUsageDescription` to
+  PlistBuddy's Merge; the executable is `droplet`;
+- `run-tests.py` and `macos-bundle-test.sh` work on macOS.
+
+One conflict: the list of tests at the end of `run-tests.py`, where 6441d98
+had added `test_hot_journal` and the branch `test_choice_answers` and
+`test_own_sqlite`; the resolution keeps all three. `mcrun.c` merged without a
+conflict: the fixes don't touch `mcJournalState` and the probes of 6441d98.
+
 ## 2. Disruption of SQLite
 
 Counted as in `docs/pager-hooks.md`, section 5 (blocks of a `diff -U0`
@@ -129,10 +154,13 @@ between the pristine and the patched amalgamation; script
 
 ## 3. Test results
 
-Run on `combined` at 22dadb7 (the code of this note's commit) and, for
-comparison, the same scripts on each source branch the same day. The scripts
-and logs are in the review bundle (`review-artifacts/combined/`, see its
-`README.md`). "=" means the same result as on the source branch.
+Run on `combined` at 22dadb7 (the code of 2c1d6bf) and, for comparison, the
+same scripts on each source branch the same day. The scripts and logs are in
+the review bundle (`review-artifacts/combined/`, see its `README.md`). "="
+means the same result as on the source branch. The rows of the wrapper
+(`hooktest` to the old hot journals, and the macOS bundle) were run again
+after the second merge, on 76954bd and on `auto-encrypt-wrapper` at 2c20015
+(`review-artifacts/macfix/`); nothing else changed.
 
 | run | `combined` | source branch, same run |
 |---|---|---|
@@ -148,12 +176,13 @@ and logs are in the review bundle (`review-artifacts/combined/`, see its
 | crypto backends: `cryptotest` (known-answer tests), `aestest`, `rekeytest`, `crashtest` and the SQL scripts, 11 backend configurations | all pass; the same number of checks per backend | `external-crypto`: = |
 | `xcompat` between `combined` (`system`) and `main` (bundled), 32 configurations, both directions | 0 failures (65 / 193 / 65 checks) | `external-crypto` (`system`) against `main`: = |
 | `hooktest`, ASan+UBSan | 38 passed | `auto-encrypt-wrapper` = |
-| `run-tests.py` (python3 through the wrapper) | 79 passed, 0 failed | 74/0 (the 5 more are the new hot-journal test, which passes on both: run separately against the branch's build) |
-| `run-tests.py`, ASan+UBSan library | 79 passed, 0 failed, no sanitizer report | 74/0 |
-| `crash-test.py`, 150 + 150 kills during encrypt-on-first-write | 349 consistent, 0 inconsistent | 353 / 0 (the count depends on the random re-runs) |
-| `crash-test.py`, ASan, 30 + 30 | 70 consistent, 0 inconsistent | 71 / 0 |
+| `run-tests.py` (python3 through the wrapper) | 95 passed, 0 failed | 90/0 (the 5 more are the hot-journal test of 6441d98) |
+| `run-tests.py`, ASan+UBSan library | 95 passed, 0 failed, no sanitizer report | 90/0 |
+| `crash-test.py`, 150 + 150 kills during encrypt-on-first-write | 350 consistent, 0 inconsistent | 350 / 0 (the count depends on the random re-runs) |
+| `crash-test.py`, ASan, 30 + 30 | 70 consistent, 0 inconsistent | 70 / 0 |
 | `gui-tests.py` (zenity, kdialog, pinentry under Xvfb) | 12 passed | = |
-| `desktop-tests.py` (Xvfb) | 32 passed | = |
+| `desktop-tests.py` (Xvfb) | 34 passed | = |
+| `macos-bundle-test.sh` (stand-ins on Linux) | 18 passed | = |
 | `wine-tests.py` (wine, mingw-w64 build) | 29 passed | = |
 | old hot journals through `sqlite3mc-run` (`oldjournal-wrapper.sh`, 5 fixtures, right password / wrong one first) | 5 of 5 / 5 of 5 rolled back correctly | `auto-encrypt-wrapper`: 5/5, 5/5; the merge commit 02d5927 before the adaptation: 0/5, 0/5 |
 | Debian package (`debian:testing`, podman): build with `ctest -LE flaky`, lintian, install next to `sqlite3`, smoke test, autopkgtest | 18 of 18 tests; lintian: only the overridden tags; smoke test OK; autopkgtest PASS, PASS | `distro-packaging`: 16/16, same lintian result, smoke test OK, PASS, PASS |
@@ -167,7 +196,8 @@ way (H4; the documented cross-version limitations).
 Not re-run on `combined`: SQLite's Tcl test suite, the formal models, TSan,
 the cross-architecture builds (s390x and the rest), the BSD VMs and the other
 distributions' packages, the wrapper's podman application tests and its
-FreeBSD and macOS-bundle tests.
+FreeBSD test. Nothing of `combined` has run on a Mac since the fixes of
+section 1.4.
 
 ## 4. Open issues
 
