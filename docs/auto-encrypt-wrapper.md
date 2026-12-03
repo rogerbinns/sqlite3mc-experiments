@@ -282,12 +282,23 @@ compiled in):
   alert; the encrypt question: Return is Encrypt, Escape and Space are
   "Not now".
 
-Two things found there, both fixed since: the dialogs of a program started
-from Finder (the "Run anyway?" question, the exit warning) came up without
-keyboard focus, because Finder stayed in front (every osascript call now
-starts with `activate`); and `display alert` showed osascript's own icon, a
-generic folder (now `display dialog ... with icon caution`/`stop`). The fix
-itself has not been back on the Mac.
+Two things found there:
+- **Keyboard focus, not solved.** The dialogs of a program started by the
+  app or a launcher (password, "Run anyway?", the exit warning) often come up
+  without keyboard focus: the user has to click them first. From Terminal
+  they are focused. Since macOS 14 ("cooperative activation") a background
+  process can't take the focus by itself. Every osascript call now starts
+  with `activate`, which did not change it. In an experiment on the Mac with
+  throwaway applets, a dialog from a child `osascript` got the focus about
+  one time in two, whether the applet returned at once or waited in the
+  foreground until the program ended. Asking the applet through Apple events
+  failed and brought up an Automation consent prompt. The best seen (5 of 6)
+  was a separate helper app started with `open -W -a` that shows the dialog;
+  not done, because answers (passwords) would then have to travel between
+  two processes through a file or pipe, and it was still not certain
+  (section 13, point 7);
+- `display alert` showed osascript's own icon, a generic folder: now
+  `display dialog ... with icon caution`/`stop` (not yet seen on the Mac).
 
 **Gatekeeper.** The app is signed ad hoc and not notarized. Built locally it
 has no quarantine flag and opens without a question. A downloaded copy (with
@@ -1373,7 +1384,9 @@ minutes.
    which found the problems fixed there. Open: Intel Macs; a Developer ID
    signature and notarization for a downloadable app (Gatekeeper refuses
    the ad hoc one); whether the log belongs in `~/Library/Logs` on macOS
-   rather than `~/.local/state`.
+   rather than `~/.local/state`; and the keyboard focus of dialogs from
+   programs started by the app (section 1.3): accept a click, or show the
+   dialogs through a small helper app (best in the experiment, not certain)?
 8. **Without a terminal** (section 1.3):
    - Is a detached dialog per library warning right, or should warnings be
      collected and shown once at exit?
