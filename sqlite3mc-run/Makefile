@@ -1,7 +1,7 @@
 # sqlite3mc-run: drop-in SQLite library and launcher (GNU make)
 #
 #   make                      Linux/BSD: libsqlite3.so.0 + sqlite3mc-run
-#   make OS=Darwin            macOS:     libsqlite3.dylib + sqlite3mc-run (untested)
+#   make OS=Darwin            macOS:     libsqlite3.dylib + sqlite3mc-run
 #   make windows              mingw-w64: sqlite3.dll + sqlite3mc-run.exe
 #   make check-abi            compare the exported symbols with the system libsqlite3
 #   make install PREFIX=/usr/local
@@ -81,7 +81,7 @@ $(BUILDDIR)/sqlite3mc-run: sqlite3mc-run.in | $(BUILDDIR)
 	chmod +x $@
 
 # ------------------------------------------------------------------ macOS app bundle
-# "SQLite3MC Run.app": drop programs on it, or double-click to choose one (untested)
+# "SQLite3MC Run.app": drop programs on it, or double-click to choose one
 .PHONY: app
 app: $(BUILDDIR)/$(LIBNAME) $(BUILDDIR)/sqlite3mc-run
 	sh macos/build-app.sh $(BUILDDIR)
