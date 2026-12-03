@@ -61,7 +61,7 @@ make                     # Linux, BSD: build/libsqlite3.so.0 and build/sqlite3mc
 make check-abi           # every API symbol of the system libsqlite3 is exported?
 make install PREFIX=/usr/local
 make OS=Darwin           # macOS: build/libsqlite3.dylib (built and run on a Mac, section 4.2)
-make OS=Darwin app       # macOS: build/SQLite3MC Run.app (on a Mac; built, not yet used)
+make OS=Darwin app       # macOS: build/SQLite3MC Run.app (built and used on a Mac, section 1.3)
 make windows             # mingw-w64: build/win/sqlite3.dll, sqlite3mc-run.exe, sqlite3mc-runw.exe
 ```
 
@@ -156,8 +156,8 @@ on a terminal can't be answered. For that case:
     Mac, where it outlived the program);
   - everything is also appended to a log file:
     `$XDG_STATE_HOME/sqlite3mc-run/messages.log` (default
-    `~/.local/state/...`), or `%LOCALAPPDATA%\sqlite3mc-run\messages.log` on
-    Windows.
+    `~/.local/state/...`, also on macOS), or
+    `%LOCALAPPDATA%\sqlite3mc-run\messages.log` on Windows.
 
   Nothing goes only to a terminal that nobody sees.
 
@@ -231,7 +231,7 @@ Passwords are asked in dialog boxes, and every launcher and library error is
 shown in a message box. For scripted set-up, both launchers also take
 `--create-shortcut PROGRAM`, `--install-menu` and `--remove-menu`.
 
-#### macOS (built on a Mac; the app's dialogs not yet used)
+#### macOS (built and used on a Mac)
 
 `make OS=Darwin app` builds **SQLite3MC Run.app** on a Mac. It needs no Xcode:
 it is an AppleScript applet made with `osacompile`, PlistBuddy and
@@ -264,8 +264,39 @@ both fixed since:
   and `LSRequiresCarbon`;
 - the executable is `Contents/MacOS/droplet`, not `applet` (osacompile's name
   for a script with an `on open` handler).
-The fixed script, the dialogs, dropping programs on the app and the
-launchers it creates have not run on a Mac yet.
+
+**Used on a Mac** (December 2026, in the `claude` account's GUI session,
+driven by keystrokes and checked with screenshots; a small C program
+`progsys` linking `/usr/lib/libsqlite3.dylib`, and `progown` with SQLite
+compiled in):
+- the fixed `build-app.sh`: no "Duplicate Entry", our Apple events text, no
+  other usage texts, no `LSRequiresCarbon`; `macos-bundle-test.sh` 21 passed;
+- opening the app shows the list; dropping `progsys` on it runs it wrapped
+  (password dialog, then its encrypted database opens);
+- "Create a launcher": `~/Applications/ProgSys (encrypted).app` with the
+  program's icon (Finder shows it), `codesign --verify --strict` passes, and
+  it starts the program wrapped;
+- `progown` dropped on the app: first the "Run anyway?" question, then at exit
+  the warning that its own SQLite was used (section 4.4);
+- the password dialog: Cancel ends with "cancelled" in the log and no second
+  alert; the encrypt question: Return is Encrypt, Escape and Space are
+  "Not now".
+
+Two things found there, both fixed since: the dialogs of a program started
+from Finder (the "Run anyway?" question, the exit warning) came up without
+keyboard focus, because Finder stayed in front (every osascript call now
+starts with `activate`); and `display alert` showed osascript's own icon, a
+generic folder (now `display dialog ... with icon caution`/`stop`). The fix
+itself has not been back on the Mac.
+
+**Gatekeeper.** The app is signed ad hoc and not notarized. Built locally it
+has no quarantine flag and opens without a question. A downloaded copy (with
+`com.apple.quarantine`) is refused: "SQLite3MC Run" Not Opened. Apple could
+not verify "SQLite3MC Run" is free of malware..., with only Done and Move to
+Bin. The user then has to allow it once in System Settings > Privacy &
+Security > Open Anyway (or remove the flag with
+`xattr -d com.apple.quarantine`). A release for download should be signed
+with a Developer ID and notarized; that needs an Apple developer account.
 
 A Finder Quick Action ("Run with encryption" in the context menu) was **not
 done**. It needs either an Automator workflow bundle (an undocumented,
@@ -279,7 +310,7 @@ use.
 |---|---|---|
 | Linux | `sqlite3mc-run-gui` with zenity and kdialog under Xvfb, driven by xdotool (section 12.9). Created entries checked with `desktop-file-validate` and started through an independent Exec parser. The launcher's "Run anyway?" and error dialogs; the library's log file without display. | yad; real file managers (the Nautilus/Nemo/Dolphin files are only checked for content); `gtk-launch`/`gio launch` (not installed) |
 | Windows | `sqlite3mc-runw.exe` under wine 10: the window, file picker, shortcut (read back through `IShellLink`), registry entry, drag and drop as an argument, no console, message boxes, the shortcut started with `start` (section 12.7) | real Windows, Explorer's real right-click menu and drag and drop, SmartScreen |
-| macOS | on a Mac (macOS 27.2.1, arm64): `make OS=Darwin app`, `plutil -lint`, `codesign --verify`, the bundle layout (before the fixes above). On Linux: the bundle with stand-ins for osacompile/PlistBuddy/codesign that write what the real ones wrote on the Mac; AppleScript handler structure (section 12.10) | everything that runs: the applet, the dialogs, the launchers, Gatekeeper's prompts |
+| macOS | on a Mac (macOS 27.2.1, arm64): `make OS=Darwin app`, `macos-bundle-test.sh` with the real tools, opening the app, dropping programs on it, creating and using a launcher, the osascript dialogs (keys and buttons), the exit warning, Gatekeeper on a quarantined copy (above). On Linux: the bundle with stand-ins (section 12.10) | the keyboard-focus and icon fix (made after that run); Intel Macs; notarization |
 
 ---
 
@@ -525,18 +556,24 @@ on the state of the branch before the fixes listed below):
   SQLite instead (section 4.4); with `--encrypt=always` such programs are
   not started, or exit with status 125.
 - `run-tests.py` and `macos-bundle-test.sh` could not test anything there:
-  they set `LD_PRELOAD` and used `libsqlite3.so.0`. Both now work on macOS
-  (sections 12.2 and 12.10) but have not run there yet.
-- Not run: the osascript dialogs (the test account had no GUI session),
-  CMake and the Homebrew formula (not installed on that Mac).
+  they set `LD_PRELOAD` and used `libsqlite3.so.0`.
 
-Still open: whether `DYLD_LIBRARY_PATH` overrides `/usr/lib/libsqlite3.dylib`
-for an unprotected program that links it; that library is only in the
-shared cache. The code added since (the search for another SQLite at exit,
-`mcOsFindOtherSqlite` with `_dyld_image_count` and `getsegmentdata`) passed a
-syntax check on Linux with the `__APPLE__` branches enabled and stand-in
-headers for `<mach-o/dyld.h>` and `<mach-o/getsect.h>`; it has not been
-compiled on a Mac.
+Later runs on the same Mac, with the fixes:
+- `run-tests.py` with Homebrew's Python: 95 passed, 0 failed (the one Linux-only
+  check is skipped); with the python.org Python it stops with SKIP (77).
+  `/usr/bin/python3` does not skip on a Mac with Xcode: it is a shim that
+  execs Xcode's `python3`, which SIP does not protect, so the tests run.
+- The exit check (`mcOsFindOtherSqlite` with `_dyld_image_count` and
+  `getsegmentdata`) compiles without warnings and works: the python.org
+  Python gets the warning before the start and at exit, `--check` names its
+  `_sqlite3` module, and `--encrypt=always` does not start it.
+- A program built on the Mac that links `/usr/lib/libsqlite3.dylib` (a
+  library that exists only in the shared cache) is wrapped: it asked for the
+  password and opened its encrypted database. So the shared cache does not
+  stop the replacement for an unprotected program.
+- CMake with system crypto (Homebrew's OpenSSL and argon2,
+  `docs/external-crypto.md`) and with the bundled crypto: 18 of 18 tests each.
+- Not run: the Homebrew formula.
 
 ### 4.3 Windows: a launcher that loads `sqlite3.dll` into the suspended program
 
@@ -763,7 +800,7 @@ The first method that applies is used:
 
 On macOS `osascript` is always found, also in an ssh session without a GUI
 session; there it fails, and that counts as "cancelled", not as "no UI".
-The osascript dialogs have not been used on a Mac yet.
+The osascript dialogs were used on a Mac in a GUI session (section 1.3).
 
 An askpass program answers the encrypt question (`SQLITE3MC_ASKPASS_KIND=choice`)
 with `encrypt`, `later` or `never` (section 1.2). Other answers count as "not
@@ -1034,7 +1071,7 @@ strength check is enforced.
   library with the soname `libsqlite3.so.0` then does not replace it by soname;
   symbol interposition would still apply, but two SQLites would be loaded.
   Not tested.
-- **Tested only under wine (Windows), by hand on a Mac (macOS), not at all
+- **Tested only under wine (Windows), on one Mac (macOS 27 arm64), not at all
   on NetBSD, OpenBSD and DragonFly:** section 11.
 
 ---
@@ -1048,15 +1085,15 @@ strength check is enforced.
 | FreeBSD 14.5 (KVM VM, clang 21) | LD_PRELOAD | tty, askpass (GUI helpers not run there) | mlock + MADV_NOCORE | **tested** with `bsd-test.sh` (12.8) |
 | NetBSD, DragonFly | LD_PRELOAD | tty, askpass, zenity/kdialog/pinentry | mlock (+ MADV_NOCORE on DragonFly) | written, not tested |
 | OpenBSD | LD_PRELOAD (soname differs, see 10) | as above | mlock | written, not tested |
-| macOS 27 arm64 | DYLD_LIBRARY_PATH + DYLD_INSERT_LIBRARIES | tty, askpass, osascript | mlock | **run by hand** with Homebrew's Python (encrypt, reopen) and the SIP refusal (4.2); the test scripts made portable but not yet run there; osascript not used; SIP and hardened runtime block most programs |
+| macOS 27 arm64 | DYLD_LIBRARY_PATH + DYLD_INSERT_LIBRARIES | tty, askpass, osascript | mlock | **tested**: `run-tests.py` 95 passed with Homebrew's Python, the exit check, osascript dialogs in a GUI session (4.2, 1.3); SIP and hardened runtime block most programs |
 | Windows x64 | suspended start + remote LoadLibrary + import patching | console, askpass, dialog box | VirtualLock + WER exclusion | **tested under wine 10.0** only (12.7) |
 | Windows x86 | same, with a 32-bit build | same | same | written; build with `MINGW_CC=i686-w64-mingw32-gcc` |
 | Linux/BSD desktop (`sqlite3mc-run-gui`, menu entry) | — | zenity, kdialog, yad | — | **tested** with zenity and kdialog under Xvfb (12.9); yad written only |
 | Windows GUI launcher (`sqlite3mc-runw.exe`) | as Windows x64 | dialog box, message boxes | — | **tested under wine 10.0** only (12.7) |
-| macOS app (`SQLite3MC Run.app`) | as macOS | osascript | — | **built on a Mac** (lint, signature); not used there; layout checked on Linux (12.10) |
+| macOS app (`SQLite3MC Run.app`) | as macOS | osascript | — | **tested on a Mac**: `macos-bundle-test.sh` 21 passed, drop, launcher, dialogs, Gatekeeper (1.3) |
 
 "Tested" means the test scripts of section 12 ran there; nothing was tested
-on real Windows, and on a Mac only by hand (section 4.2).
+on real Windows; on a Mac the test scripts ran and the GUI was used by hand (sections 1.3 and 4.2).
 
 ---
 
@@ -1097,9 +1134,10 @@ Python that runs it is the one tested, so it must be one that loads SQLite as
 a library and accepts `DYLD_*`: Homebrew's `python3`, not `/usr/bin/python3`
 (SIP) or the python.org Python (SQLite inside `_sqlite3`). The script checks
 that first and stops with `SKIP: <reason>` and exit status 77 otherwise.
-osascript is replaced by a stand-in that fails, so no dialog appears. Not yet
-run on a Mac: the first run there used the Linux-only version (36 passed, 43
-failed, all because the test databases were created without encryption).
+osascript is replaced by a stand-in that fails, so no dialog appears. On a
+Mac (macOS 27.2.1, arm64) with Homebrew's Python: 95 passed, 0 failed.
+`/usr/bin/python3` there is not refused when Xcode is installed: it execs
+Xcode's `python3`, which SIP does not protect.
 
 ### 12.3 GUI dialogs: `gui-tests.py BUILDDIR WORKDIR`
 
@@ -1288,8 +1326,8 @@ uses the real tools and a `make OS=Darwin` build. It checks:
 **Result on Linux: 18 passed, 0 failed**; with the `build-app.sh` of before
 the fix it fails as the Mac build did (the two skipped keys). On the Mac, the
 first run used the Linux-only version (5 passed, 11 failed: it needed
-`libsqlite3.so.0`); the real bundle's layout and plist were checked by hand
-then (section 1.3).
+`libsqlite3.so.0`); the current version with the real tools: 21 passed,
+0 failed.
 
 ### 12.11 Re-running
 
@@ -1331,12 +1369,11 @@ minutes.
    process, into a store that other programs of the user can query, and the
    per-process store already meets "ask once while the program runs". Is it
    worth it?
-7. **macOS.** A first run on a Mac (section 4.2) worked with Homebrew's
-   Python and found the fixed problems listed there. Still to do on a Mac:
-   `run-tests.py` and `macos-bundle-test.sh` (now portable), the exit check
-   of section 4.4 (the only code here not yet compiled there), the osascript
-   dialogs and the app in a GUI session, and whether `DYLD_LIBRARY_PATH`
-   can override a library in the shared cache at all.
+7. **macOS.** Tested on one Mac (macOS 27 arm64; sections 1.3 and 4.2),
+   which found the problems fixed there. Open: Intel Macs; a Developer ID
+   signature and notarization for a downloadable app (Gatekeeper refuses
+   the ad hoc one); whether the log belongs in `~/Library/Logs` on macOS
+   rather than `~/.local/state`.
 8. **Without a terminal** (section 1.3):
    - Is a detached dialog per library warning right, or should warnings be
      collected and shown once at exit?

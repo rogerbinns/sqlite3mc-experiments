@@ -1030,7 +1030,7 @@ static int mcPinentryChoice(const char* zProg, const McUiRequest* req, int* pCho
 static int mcGuiPasswordOnce(const char* zGui, const McUiRequest* req, const char* zText, int isNew,
                              unsigned char* buf, int* pLen)
 {
-  const char* argv[12];
+  const char* argv[16];
   int i = 0, rc, status = 0;
   char* zEsc = NULL;
   if (strcmp(zGui, "zenity") == 0)
@@ -1059,6 +1059,7 @@ static int mcGuiPasswordOnce(const char* zGui, const McUiRequest* req, const cha
     /* The text is passed as argument, never inserted into the script */
     argv[i++] = "osascript";
     argv[i++] = "-e"; argv[i++] = "on run argv";
+    argv[i++] = "-e"; argv[i++] = "activate";
     argv[i++] = "-e"; argv[i++] = "text returned of (display dialog (item 1 of argv) with title (item 2 of argv) "
                                   "default answer \"\" with hidden answer buttons {\"Cancel\", \"OK\"} "
                                   "default button \"OK\" cancel button \"Cancel\")";
@@ -1151,6 +1152,7 @@ static int mcGuiChoice(const McUiRequest* req, int* pChoice)
     ** again later), not "Never". Return is Encrypt, Escape is Not now. */
     argv[i++] = "osascript";
     argv[i++] = "-e"; argv[i++] = "on run argv";
+    argv[i++] = "-e"; argv[i++] = "activate";
     argv[i++] = "-e"; argv[i++] = "button returned of (display dialog (item 1 of argv) with title (item 2 of argv) "
                                   "buttons {\"Not now\", \"Never\", \"Encrypt\"} default button \"Encrypt\" "
                                   "cancel button \"Not now\")";
@@ -1276,13 +1278,18 @@ static int mcSpawnDetached(const char* const* argv)
 void mcOsNotify(const char* zMsg, int bDialog)
 {
   static const char* const zTitle = "sqlite3mc-run";
-  const char* argv[12];
+  const char* argv[16];
   int i = 0;
   mcLogToFile(zMsg);
   if (!bDialog) return;
 #ifdef __APPLE__
-  argv[i++] = "osascript"; argv[i++] = "-e"; argv[i++] = "on run argv";
-  argv[i++] = "-e"; argv[i++] = "display alert (item 2 of argv) message (item 1 of argv) as warning";
+  /* "activate": a program started from Finder (the app, a launcher) is not
+  ** frontmost, and without it the dialog gets no keyboard focus. A dialog with
+  ** "icon caution", because "display alert" would show osascript's own
+  ** icon, a generic folder. */
+  argv[i++] = "osascript"; argv[i++] = "-e"; argv[i++] = "on run argv"; argv[i++] = "-e"; argv[i++] = "activate";
+  argv[i++] = "-e"; argv[i++] = "display dialog (item 1 of argv) with title (item 2 of argv) "
+                                "buttons {\"OK\"} default button \"OK\" with icon caution";
   argv[i++] = "-e"; argv[i++] = "end run"; argv[i++] = zMsg; argv[i++] = zTitle; argv[i] = NULL;
   mcSpawnDetached(argv);
 #else

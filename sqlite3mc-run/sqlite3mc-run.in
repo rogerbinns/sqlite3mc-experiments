@@ -82,11 +82,14 @@ gui_dialog() {
   kind=$1; text=$2
   log_message "$text"
   if [ "$(uname -s)" = Darwin ]; then
+    # activate: started from Finder (the app, a launcher) we are not frontmost,
+    # and the dialog would get no keyboard focus. "display dialog ... with icon"
+    # rather than "display alert", which shows osascript's generic folder icon.
     if [ "$kind" = question ]; then
-      osascript -e 'on run argv' -e 'display dialog (item 1 of argv) with title "sqlite3mc-run" buttons {"Cancel", "Run anyway"} default button "Cancel" with icon caution' -e 'end run' "$text" > /dev/null 2>&1
+      osascript -e 'on run argv' -e activate -e 'display dialog (item 1 of argv) with title "sqlite3mc-run" buttons {"Cancel", "Run anyway"} default button "Cancel" with icon caution' -e 'end run' "$text" > /dev/null 2>&1
       return $?
     fi
-    osascript -e 'on run argv' -e 'display alert "sqlite3mc-run" message (item 1 of argv) as critical' -e 'end run' "$text" > /dev/null 2>&1
+    osascript -e 'on run argv' -e activate -e 'display dialog (item 1 of argv) with title "sqlite3mc-run" buttons {"OK"} default button "OK" with icon stop' -e 'end run' "$text" > /dev/null 2>&1
     return 0
   fi
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
