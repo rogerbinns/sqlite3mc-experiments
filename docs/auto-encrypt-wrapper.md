@@ -251,6 +251,13 @@ it is an AppleScript applet made with `osacompile`, PlistBuddy and
 3. Passwords and errors appear in `osascript` dialogs, never in Terminal. A
    program that macOS protects (SIP, hardened runtime) can't be wrapped
    (section 4.2); the "Run anyway?" dialog says so.
+4. SQLite3MC Run (or the launcher) **stays open in the Dock until the
+   programs it started have ended.** This keeps their dialogs in front: since
+   macOS 14 ("cooperative activation") a process in the background can't
+   bring its window to the front, not even with `activate`, so a dialog from
+   a program started and then left alone by the app opened behind Finder,
+   without keyboard focus. While it waits the app does not take new drops
+   (macOS queues them) and Force Quit may list it as not responding.
 
 The app was built on a Mac (macOS 27.2.1, arm64) with `make OS=Darwin app`:
 `plutil -lint` passes, `codesign --verify --deep --strict` accepts the ad hoc
@@ -282,12 +289,20 @@ compiled in):
   alert; the encrypt question: Return is Encrypt, Escape and Space are
   "Not now".
 
-Two things found there, both fixed since: the dialogs of a program started
-from Finder (the "Run anyway?" question, the exit warning) came up without
-keyboard focus, because Finder stayed in front (every osascript call now
-starts with `activate`); and `display alert` showed osascript's own icon, a
-generic folder (now `display dialog ... with icon caution`/`stop`). The fix
-itself has not been back on the Mac.
+Two things found there:
+- the dialogs of a program started by the app (the "Run anyway?" question,
+  the exit warning) came up without keyboard focus, because Finder stayed in
+  front. `activate` at the start of every osascript call was not enough on
+  the Mac: Finder stayed frontmost. An experiment there with throwaway
+  applets (December 2026) found two ways that work: the applet waits in the
+  foreground while the program runs, or the dialog comes from a separate app
+  started with `open -a`. Asking the applet through Apple events also failed,
+  and it brought up an Automation consent prompt. The app now waits (point 4
+  above); `activate` stays, since it helps when started from Terminal. Not
+  yet back on the Mac. A dialog that appears long after the start, after
+  the user switched to another app, can still open behind it;
+- `display alert` showed osascript's own icon, a generic folder: now
+  `display dialog ... with icon caution`/`stop` (not yet seen on the Mac).
 
 **Gatekeeper.** The app is signed ad hoc and not notarized. Built locally it
 has no quarantine flag and opens without a question. A downloaded copy (with
