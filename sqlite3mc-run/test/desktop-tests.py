@@ -371,6 +371,13 @@ def test_launcher_question(tool):
     ok = keys("sqlite3mc-run", "Return") if tool == "zenity" else keys("sqlite3mc-run", "Return")
     out, err = pr.communicate(timeout=60)
     check(ok and pr.returncode == 0 and out.strip().startswith("3."), "'Run anyway': started", err[-200:])
+    # At its exit the library reports that the program used its own SQLite: in a dialog of
+    # its own (detached; dismissed here, or it would take the next test's keys) and in the log
+    log = os.path.join(env["XDG_STATE_HOME"], "sqlite3mc-run", "messages.log")
+    ok = keys("sqlite3mc-run", "Return")
+    text = open(log).read() if os.path.exists(log) else ""
+    check(ok and window_gone("sqlite3mc-run") and "did not use SQLite3 Multiple Ciphers" in text,
+          "exit: 'used its own SQLite' dialog and log entry", text[-200:])
 
 
 def main():
