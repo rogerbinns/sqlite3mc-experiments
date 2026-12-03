@@ -81,12 +81,19 @@ on createLauncher(itemPath)
 	set srcFile to do shell script "mktemp -t sqlite3mc-run-launcher"
 	do shell script "mkdir -p " & quoted form of destDir & " && printf '%s' " & quoted form of src & " > " & quoted form of srcFile
 	do shell script "rm -rf " & quoted form of dest & " && osacompile -o " & quoted form of dest & " " & quoted form of srcFile & " && rm -f " & quoted form of srcFile
-	-- The icon of the program, if it has one; then re-sign (ad hoc) after the change
+	-- The icon of the program, if it has one; then re-sign (ad hoc) after the change.
+	-- The launcher's icon file is the one its CFBundleIconFile names (applet.icns, as
+	-- osacompile names it for a script without an "on open" handler). Its
+	-- CFBundleIconName names the icon in Assets.car, which macOS prefers: deleted, so
+	-- that the copied icon is shown.
 	if itemPath ends with ".app" or itemPath ends with ".app/" then
 		try
-			do shell script "a=" & quoted form of itemPath & "; i=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' \"$a/Contents/Info.plist\" 2>/dev/null); " & ¬
-				"[ -n \"$i\" ] && { case $i in *.icns) ;; *) i=$i.icns ;; esac; cp \"$a/Contents/Resources/$i\" " & quoted form of (dest & "/Contents/Resources/applet.icns") & "; }; " & ¬
-				"touch " & quoted form of dest & "; codesign --force --sign - " & quoted form of dest & " 2>/dev/null; true"
+			do shell script "a=" & quoted form of itemPath & "; d=" & quoted form of dest & "; pb=/usr/libexec/PlistBuddy; " & ¬
+				"i=$($pb -c 'Print :CFBundleIconFile' \"$a/Contents/Info.plist\" 2>/dev/null); " & ¬
+				"j=$($pb -c 'Print :CFBundleIconFile' \"$d/Contents/Info.plist\" 2>/dev/null); " & ¬
+				"if [ -n \"$i\" ] && [ -n \"$j\" ]; then case $i in *.icns) ;; *) i=$i.icns ;; esac; case $j in *.icns) ;; *) j=$j.icns ;; esac; " & ¬
+				"cp \"$a/Contents/Resources/$i\" \"$d/Contents/Resources/$j\" && $pb -c 'Delete :CFBundleIconName' \"$d/Contents/Info.plist\" 2>/dev/null; fi; " & ¬
+				"touch \"$d\"; codesign --force --sign - \"$d\" 2>/dev/null; true"
 		end try
 	end if
 	display dialog "Created " & dest & return & return & "Drag it to the Dock to start " & displayName(itemPath) & " with encryption." with title appTitle buttons {"Show in Finder", "OK"} default button "OK"
