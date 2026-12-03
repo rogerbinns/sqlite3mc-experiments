@@ -331,6 +331,23 @@ def test_later_never():
     check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 9, "next run: not asked")
 
 
+def test_choice_answers():
+    print("askpass answers to the choice question: short forms accepted, unknown ones warned about")
+    p = os.path.join(WORK, "choice.db")
+    for answer, encrypted in (("  Yes ", True), ("N", False)):
+        create_db(p, rows=5)
+        w = run_wrapped(py_app(WRITE_APP) + [p], answers=f"{answer}|chpw|chpw")
+        ok = read_plain(p) is None if encrypted else read_plain(p) == 6
+        check(w.rc == 0 and ok and "not understood" not in w.err, f"answer {answer.strip()!r}", w.err[-300:])
+    # An askpass program that only knows passwords answers the question with one
+    create_db(p, rows=5)
+    w = run_wrapped(py_app(WRITE_APP) + [p], answers="hunter2")
+    check(w.rc == 0 and read_plain(p) == 6 and len(w.asks) == 1, "unknown answer: not now, plaintext write", w.err[-300:])
+    check("not understood" in w.err and "encrypt, later or never" in w.err, "unknown answer: warning names the answers",
+          w.err[-300:])
+    check("hunter2" not in w.err, "the answer (maybe a password) is not shown")
+
+
 def test_password_mismatch():
     print("new password typed differently twice: asked again")
     p = os.path.join(WORK, "mismatch.db")
@@ -505,7 +522,7 @@ def test_no_terminal_messages():
 
 
 TESTS = [test_detect, test_once_per_file, test_wrong_password, test_cancel, test_encrypt_rollback,
-         test_encrypt_wal, test_encrypt_new, test_later_never, test_password_mismatch, test_policy,
+         test_encrypt_wal, test_encrypt_new, test_later_never, test_choice_answers, test_password_mismatch, test_policy,
          test_no_ui, test_always_cancel, test_busy_connection, test_attach, test_tty, test_static_detection,
          test_children, test_no_terminal_messages]
 

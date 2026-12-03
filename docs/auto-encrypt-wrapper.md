@@ -126,7 +126,11 @@ sqlite3mc-run --check firefox                        # firefox: contains its own
 An `--askpass` program gets the prompt text as its only argument and
 `SQLITE3MC_ASKPASS_KIND` (`password`, `newpassword`, `repeat` or `choice`) in its
 environment. It prints the answer on stdout and exits 0, or exits non-zero to
-cancel. For `choice` the answer is `encrypt`, `later` or `never`.
+cancel. For `choice` the answer is `encrypt`, `later` or `never` (also `e`,
+`yes`, `y`; `l`, `not now`, `no`, `n`; `v`; in any case). Any other answer,
+for example a password from an askpass program that expects only password
+questions, counts as `later` and is reported with a warning that names the
+accepted answers (not the answer itself, which may be a password).
 
 ### 1.3 Using it without a terminal
 

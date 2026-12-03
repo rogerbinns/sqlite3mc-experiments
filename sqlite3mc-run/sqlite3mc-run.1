@@ -45,7 +45,9 @@ prompt text as its argument and \fBSQLITE3MC_ASKPASS_KIND\fR
 (\fBpassword\fR, \fBnewpassword\fR, \fBrepeat\fR or \fBchoice\fR) in its
 environment, prints the answer on standard output and exits with status 0,
 or with another status to cancel. For \fBchoice\fR the answer is
-\fBencrypt\fR, \fBlater\fR or \fBnever\fR.
+\fBencrypt\fR, \fBlater\fR or \fBnever\fR (also \fBe\fR, \fByes\fR,
+\fBy\fR; \fBl\fR, \fBnot now\fR, \fBno\fR, \fBn\fR; \fBv\fR; in any
+case); any other answer counts as \fBlater\fR and is reported with a warning.
 .TP
 .BR \-\-encrypt= ask|always|never
 What to do on the first write to an unencrypted database: \fBask\fR

@@ -662,9 +662,8 @@ static int mcAskpassChoice(const McUiRequest* req, int* pChoice)
   rc = mcAskpass(req, "choice", zText, ans, &n);
   free(zText);
   if (rc != MC_UI_OK) return rc;
-  if (n >= 1 && (ans[0] == 'e' || ans[0] == 'E' || ans[0] == 'y' || ans[0] == 'Y')) *pChoice = MC_CHOICE_ENCRYPT;
-  else if (n >= 2 && (ans[0] == 'n' || ans[0] == 'N') && (ans[1] == 'e' || ans[1] == 'E')) *pChoice = MC_CHOICE_NEVER;
-  else *pChoice = MC_CHOICE_LATER;
+  *pChoice = mcParseChoice(ans, n);
+  mcOsZero(ans, sizeof(ans));   /* a confused askpass program may have printed a password */
   return MC_UI_OK;
 }
 

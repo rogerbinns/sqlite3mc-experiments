@@ -105,8 +105,18 @@ enum
 {
   MC_CHOICE_ENCRYPT = 0,
   MC_CHOICE_LATER = 1,    /* not now (not again in this process) */
-  MC_CHOICE_NEVER = 2     /* never for this file (remembered in the decisions file) */
+  MC_CHOICE_NEVER = 2,    /* never for this file (remembered in the decisions file) */
+  MC_CHOICE_UNKNOWN = 3   /* an askpass program's answer was none of these: not now, with a warning */
 };
+
+/*
+** The answer of an askpass program to the "choice" question (n bytes, not
+** terminated): MC_CHOICE_ENCRYPT for "encrypt" (or "e", "yes", "y"),
+** MC_CHOICE_LATER for "later" ("l", "not now", "no", "n"), MC_CHOICE_NEVER
+** for "never" ("v"), ignoring case and surrounding blanks; anything else,
+** including an empty answer, is MC_CHOICE_UNKNOWN.
+*/
+int mcParseChoice(const unsigned char* z, int n);
 
 typedef struct McUiRequest
 {

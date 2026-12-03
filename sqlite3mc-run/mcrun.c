@@ -583,6 +583,33 @@ static char* mcPromptText(const char* zWhat, const char* zFile, const char* zNot
                          zNote ? zNote : "", zWhat, zFile, mcOsProgramName(), mcOsPid());
 }
 
+int mcParseChoice(const unsigned char* z, int n)
+{
+  static const struct { const char* zWord; int choice; } aWord[] =
+  {
+    { "encrypt", MC_CHOICE_ENCRYPT }, { "e", MC_CHOICE_ENCRYPT },
+    { "yes", MC_CHOICE_ENCRYPT }, { "y", MC_CHOICE_ENCRYPT },
+    { "later", MC_CHOICE_LATER }, { "l", MC_CHOICE_LATER }, { "not now", MC_CHOICE_LATER },
+    { "no", MC_CHOICE_LATER }, { "n", MC_CHOICE_LATER },
+    { "never", MC_CHOICE_NEVER }, { "v", MC_CHOICE_NEVER }
+  };
+  size_t i;
+  /*
+  ** Whole words only. The answer used to be judged by its first letters,
+  ** with everything unknown taken as "not now"; an askpass program written
+  ** for passwords only then answered the question with a password, and the
+  ** database silently stayed unencrypted.
+  */
+  while (n > 0 && isspace(z[0])) { ++z; --n; }
+  while (n > 0 && isspace(z[n - 1])) --n;
+  for (i = 0; i < sizeof(aWord) / sizeof(aWord[0]); ++i)
+  {
+    if ((int) strlen(aWord[i].zWord) == n && sqlite3_strnicmp((const char*) z, aWord[i].zWord, n) == 0)
+      return aWord[i].choice;
+  }
+  return MC_CHOICE_UNKNOWN;
+}
+
 static void mcInitRequest(McUiRequest* req)
 {
   memset(req, 0, sizeof(*req));
@@ -1004,6 +1031,14 @@ static int mcWriteHook(void* pArg, sqlite3* db, const char* zSchema, const char*
     if (ui == MC_UI_UNAVAILABLE)
     {
       mcWarn("sqlite3mc-run: '%s' stays unencrypted: no way to ask the user", zFile);
+    }
+    if (choice == MC_CHOICE_UNKNOWN)
+    {
+      /* Not the answer itself: it may be a password */
+      mcWarn("sqlite3mc-run: '%s' stays unencrypted for now: the askpass program's answer to the "
+             "question whether to encrypt it (SQLITE3MC_ASKPASS_KIND=choice) was not understood; "
+             "the answers are encrypt, later or never", zFile);
+      choice = MC_CHOICE_LATER;
     }
   }
 
