@@ -251,13 +251,6 @@ it is an AppleScript applet made with `osacompile`, PlistBuddy and
 3. Passwords and errors appear in `osascript` dialogs, never in Terminal. A
    program that macOS protects (SIP, hardened runtime) can't be wrapped
    (section 4.2); the "Run anyway?" dialog says so.
-4. SQLite3MC Run (or the launcher) **stays open in the Dock until the
-   programs it started have ended.** This keeps their dialogs in front: since
-   macOS 14 ("cooperative activation") a process in the background can't
-   bring its window to the front, not even with `activate`, so a dialog from
-   a program started and then left alone by the app opened behind Finder,
-   without keyboard focus. While it waits the app does not take new drops
-   (macOS queues them) and Force Quit may list it as not responding.
 
 The app was built on a Mac (macOS 27.2.1, arm64) with `make OS=Darwin app`:
 `plutil -lint` passes, `codesign --verify --deep --strict` accepts the ad hoc
@@ -290,17 +283,20 @@ compiled in):
   "Not now".
 
 Two things found there:
-- the dialogs of a program started by the app (the "Run anyway?" question,
-  the exit warning) came up without keyboard focus, because Finder stayed in
-  front. `activate` at the start of every osascript call was not enough on
-  the Mac: Finder stayed frontmost. An experiment there with throwaway
-  applets (December 2026) found two ways that work: the applet waits in the
-  foreground while the program runs, or the dialog comes from a separate app
-  started with `open -a`. Asking the applet through Apple events also failed,
-  and it brought up an Automation consent prompt. The app now waits (point 4
-  above); `activate` stays, since it helps when started from Terminal. Not
-  yet back on the Mac. A dialog that appears long after the start, after
-  the user switched to another app, can still open behind it;
+- **Keyboard focus, not solved.** The dialogs of a program started by the
+  app or a launcher (password, "Run anyway?", the exit warning) often come up
+  without keyboard focus: the user has to click them first. From Terminal
+  they are focused. Since macOS 14 ("cooperative activation") a background
+  process can't take the focus by itself. Every osascript call now starts
+  with `activate`, which did not change it. In an experiment on the Mac with
+  throwaway applets, a dialog from a child `osascript` got the focus about
+  one time in two, whether the applet returned at once or waited in the
+  foreground until the program ended. Asking the applet through Apple events
+  failed and brought up an Automation consent prompt. The best seen (5 of 6)
+  was a separate helper app started with `open -W -a` that shows the dialog;
+  not done, because answers (passwords) would then have to travel between
+  two processes through a file or pipe, and it was still not certain
+  (section 13, point 7);
 - `display alert` showed osascript's own icon, a generic folder: now
   `display dialog ... with icon caution`/`stop` (not yet seen on the Mac).
 
@@ -1409,7 +1405,9 @@ minutes.
    which found the problems fixed there. Open: Intel Macs; a Developer ID
    signature and notarization for a downloadable app (Gatekeeper refuses
    the ad hoc one); whether the log belongs in `~/Library/Logs` on macOS
-   rather than `~/.local/state`.
+   rather than `~/.local/state`; and the keyboard focus of dialogs from
+   programs started by the app (section 1.3): accept a click, or show the
+   dialogs through a small helper app (best in the experiment, not certain)?
 8. **Without a terminal** (section 1.3):
    - Is a detached dialog per library warning right, or should warnings be
      collected and shown once at exit?
