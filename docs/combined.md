@@ -26,7 +26,7 @@ conflicts were resolved, what had to be adapted, and the test results.
 | 2c1d6bf | design notes: this file, and the places where the notes of the four branches contradicted each other |
 | 76954bd | merge of `auto-encrypt-wrapper` again, for its macOS fixes (section 1.4) |
 | b2f0ed5 | this note: section 1.4 and the wrapper's test results |
-| 07b14ae, e64dea3, e6569eb | merges of `auto-encrypt-wrapper` for the fixes of the second, third and fourth Mac runs (section 1.4); each followed by a commit of this note |
+| 07b14ae, e64dea3, e6569eb, c3f9757 | merges of `auto-encrypt-wrapper` for the fixes of the second, third and fourth and fifth Mac runs (section 1.4); each followed by a commit of this note |
 
 The merge commits contain only the conflict resolutions. Everything that a
 merge made necessary but that is not a conflict resolution is a separate
@@ -170,8 +170,12 @@ quarantined copy of the app is refused by Gatekeeper, as expected for an ad
 hoc signature (now in the wrapper's notes). It left two interface notes,
 fixed in 403fc19 and merged in e6569eb: dialogs of a program started from
 Finder had no keyboard focus (every osascript call now starts with
-`activate`), and the exit warning showed osascript's generic folder icon. That
-fix is not yet back on the Mac.
+`activate`), and the exit warning showed osascript's generic folder icon.
+A fifth run showed that `activate` alone does not help (macOS 14+
+cooperative activation); an experiment there with throwaway applets found
+that the dialogs get the focus while the app that started the program waits
+in the foreground. The app and its launchers now wait (6c12e6e, merged in
+c3f9757). That is not yet back on the Mac.
 
 ## 2. Disruption of SQLite
 
@@ -229,7 +233,7 @@ Not re-run on `combined`: SQLite's Tcl test suite, the formal models, TSan,
 the cross-architecture builds (s390x and the rest), the BSD VMs and the other
 distributions' packages, the wrapper's podman application tests and its
 FreeBSD test. On a Mac, `combined` ran up to 09406c6 (section 1.4); the
-dialog fix of e6569eb has not.
+dialog fixes of e6569eb and c3f9757 have not.
 
 ## 4. Open issues
 
