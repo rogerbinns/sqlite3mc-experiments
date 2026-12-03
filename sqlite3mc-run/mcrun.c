@@ -9,7 +9,8 @@
 ** sqlite3mc_key_hook and sqlite3mc_plaintext_write_hook (src/codechooks.c).
 **
 ** It is activated by SQLITE3MC_RUN=1 in the environment, which the launcher
-** sets. Without it the library behaves like plain SQLite3 Multiple Ciphers.
+** sets (see mcOsRunRequested). Without it the library behaves like plain
+** SQLite3 Multiple Ciphers.
 **
 ** - Key hook: when the application opens or attaches a database file whose
 **   header is not the plaintext SQLite header, ask for the password, find
@@ -703,6 +704,33 @@ static char* mcPromptText(const char* zWhat, const char* zFile, const char* zNot
                          zNote ? zNote : "", zWhat, zFile, mcOsProgramName(), mcOsPid());
 }
 
+int mcParseChoice(const unsigned char* z, int n)
+{
+  static const struct { const char* zWord; int choice; } aWord[] =
+  {
+    { "encrypt", MC_CHOICE_ENCRYPT }, { "e", MC_CHOICE_ENCRYPT },
+    { "yes", MC_CHOICE_ENCRYPT }, { "y", MC_CHOICE_ENCRYPT },
+    { "later", MC_CHOICE_LATER }, { "l", MC_CHOICE_LATER }, { "not now", MC_CHOICE_LATER },
+    { "no", MC_CHOICE_LATER }, { "n", MC_CHOICE_LATER },
+    { "never", MC_CHOICE_NEVER }, { "v", MC_CHOICE_NEVER }
+  };
+  size_t i;
+  /*
+  ** Whole words only. The answer used to be judged by its first letters,
+  ** with everything unknown taken as "not now"; an askpass program written
+  ** for passwords only then answered the question with a password, and the
+  ** database silently stayed unencrypted.
+  */
+  while (n > 0 && isspace(z[0])) { ++z; --n; }
+  while (n > 0 && isspace(z[n - 1])) --n;
+  for (i = 0; i < sizeof(aWord) / sizeof(aWord[0]); ++i)
+  {
+    if ((int) strlen(aWord[i].zWord) == n && sqlite3_strnicmp((const char*) z, aWord[i].zWord, n) == 0)
+      return aWord[i].choice;
+  }
+  return MC_CHOICE_UNKNOWN;
+}
+
 static void mcInitRequest(McUiRequest* req)
 {
   memset(req, 0, sizeof(*req));
@@ -1129,6 +1157,14 @@ static int mcWriteHook(void* pArg, sqlite3* db, const char* zSchema, const char*
     {
       mcWarn("sqlite3mc-run: '%s' stays unencrypted: no way to ask the user", zFile);
     }
+    if (choice == MC_CHOICE_UNKNOWN)
+    {
+      /* Not the answer itself: it may be a password */
+      mcWarn("sqlite3mc-run: '%s' stays unencrypted for now: the askpass program's answer to the "
+             "question whether to encrypt it (SQLITE3MC_ASKPASS_KIND=choice) was not understood; "
+             "the answers are encrypt, later or never", zFile);
+      choice = MC_CHOICE_LATER;
+    }
   }
 
   if (choice == MC_CHOICE_ENCRYPT)
@@ -1264,7 +1300,7 @@ SQLITE_API const char* sqlite3_sourceid(void)
   static int checked = 0;
   if (!checked)
   {
-    const char* z = mcOsGetenv("SQLITE3MC_RUN") ? mcOsGetenv("SQLITE3MC_RUN_SOURCEID") : NULL;
+    const char* z = mcOsRunRequested() ? mcOsGetenv("SQLITE3MC_RUN_SOURCEID") : NULL;
     zCompat = (z != NULL && strlen(z) >= 60) ? z : NULL;
     checked = 1;
   }
@@ -1293,8 +1329,7 @@ int sqlite3mc_run_init(const char* zArg)
   const char* z;
   (void) zArg;
   if (cfg.active) return SQLITE_OK;   /* initialized again after sqlite3_shutdown */
-  z = mcOsGetenv("SQLITE3MC_RUN");
-  if (z == NULL || strcmp(z, "1") != 0) return SQLITE_OK;
+  if (!mcOsRunRequested()) return SQLITE_OK;
 
   cfg.verbose = mcEnvInt("SQLITE3MC_RUN_VERBOSE", 0);
   cfg.maxTries = mcEnvInt("SQLITE3MC_RUN_TRIES", 3);
@@ -1335,4 +1370,74 @@ int sqlite3mc_run_init(const char* zArg)
   mcLog("sqlite3mc-run: active in %s (process %ld), SQLite %s, %s",
         mcOsProgramName(), mcOsPid(), sqlite3_libversion(), sqlite3mc_version());
   return SQLITE_OK;
+}
+
+/* ------------------------------------------------------------ the check at exit */
+
+/*
+** Exit status of a process that used its own SQLite with
+** SQLITE3MC_RUN_ENCRYPT=always. 125 is what env, nice and timeout return when
+** they, not the program, failed.
+*/
+#define MC_EXIT_NOT_WRAPPED 125
+
+/*
+** A program can look wrappable and still never use this library: its SQLite
+** is compiled in (a static library inside the program or one of its
+** modules, such as the _sqlite3 module of the python.org Python on macOS).
+** Databases then stay plaintext, and without this check nothing would say
+** so: no password is asked for, no question is shown, the exit status is 0.
+**
+** The library knows at exit whether the program called it (cfg.active: the
+** hooks were installed at its first SQLite call). If it did not, the
+** loaded files are searched for another copy of SQLite:
+** - found: a warning, always (also in a dialog without a terminal), and with
+**   --encrypt=always the exit status MC_EXIT_NOT_WRAPPED;
+** - not found: the program opened no database at all, which is fine (a shell
+**   script, a program run with --help, a child process such as a compiler);
+**   with -v the launched program itself, not each child, says so.
+** "Never called" plus "a copy of SQLite is loaded" is the condition, not a
+** copy alone, so that a program that uses this library and happens to have
+** another SQLite inside (unused) is not warned about. The search costs
+** reading the read-only parts of the loaded files, which is why it is done
+** only when this library was not used.
+**
+** The launcher's own check, before the program starts, catches the common
+** cases earlier (a statically linked program, a Python whose _sqlite3 module
+** contains SQLite) and refuses to start them with --encrypt=always; this one
+** also catches modules loaded later and programs started by the program.
+*/
+int mcRunExitCheck(void)
+{
+  char zOther[4096];
+  char zMsg[5000];
+  const char* zEncrypt;
+  int always, verbose, guiErrors;
+  if (cfg.active) return 0;
+
+  zEncrypt = mcOsGetenv("SQLITE3MC_RUN_ENCRYPT");
+  always = zEncrypt != NULL && strcmp(zEncrypt, "always") == 0;
+  verbose = mcEnvInt("SQLITE3MC_RUN_VERBOSE", 0);
+  guiErrors = mcEnvInt("SQLITE3MC_RUN_GUI_ERRORS", 0);
+
+  /* snprintf, not sqlite3_mprintf: that would initialize the library now */
+  if (mcOsFindOtherSqlite(zOther, sizeof(zOther)))
+  {
+    snprintf(zMsg, sizeof(zMsg),
+             "sqlite3mc-run: %s (process %ld) did not use SQLite3 Multiple Ciphers: it has its own copy of "
+             "SQLite in %s. Databases it opened with that copy are NOT encrypted.%s",
+             mcOsProgramName(), mcOsPid(), zOther,
+             always ? " Exit status 125 (--encrypt=always)." : "");
+    mcOsMessage(zMsg);
+    if (guiErrors) mcOsNotify(zMsg);
+    return always ? MC_EXIT_NOT_WRAPPED : 0;
+  }
+  if (verbose && mcEnvInt("SQLITE3MC_RUN_PID", -1) == mcOsPid())
+  {
+    snprintf(zMsg, sizeof(zMsg),
+             "sqlite3mc-run: %s (process %ld) opened no database (it did not use SQLite, and it has no "
+             "SQLite of its own)", mcOsProgramName(), mcOsPid());
+    mcOsMessage(zMsg);
+  }
+  return 0;
 }

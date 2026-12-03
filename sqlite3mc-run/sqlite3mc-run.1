@@ -45,13 +45,16 @@ prompt text as its argument and \fBSQLITE3MC_ASKPASS_KIND\fR
 (\fBpassword\fR, \fBnewpassword\fR, \fBrepeat\fR or \fBchoice\fR) in its
 environment, prints the answer on standard output and exits with status 0,
 or with another status to cancel. For \fBchoice\fR the answer is
-\fBencrypt\fR, \fBlater\fR or \fBnever\fR.
+\fBencrypt\fR, \fBlater\fR or \fBnever\fR (also \fBe\fR, \fByes\fR,
+\fBy\fR; \fBl\fR, \fBnot now\fR, \fBno\fR, \fBn\fR; \fBv\fR; in any
+case); any other answer counts as \fBlater\fR and is reported with a warning.
 .TP
 .BR \-\-encrypt= ask|always|never
 What to do on the first write to an unencrypted database: \fBask\fR
 (default); \fBalways\fR: ask for a new password without the question, and
 make the write fail if the database can't be encrypted (cancelled, no way to
-ask, connection busy); \fBnever\fR: leave unencrypted databases alone.
+ask, connection busy), and don't start a program that the checks below
+show to bypass the library; \fBnever\fR: leave unencrypted databases alone.
 .TP
 .BI \-\-cipher= SPEC
 Cipher for databases that get encrypted, as \fIname\fR[\fB:\fIparam\fB=\fIvalue\fR]...,
@@ -136,14 +139,20 @@ Directory of the drop-in library, if it is not installed in the default place.
 Programs that contain their own copy of SQLite (statically linked, for
 example Firefox and Chrome), setuid programs, and on macOS programs protected
 by System Integrity Protection or the hardened runtime are not affected;
-\fBsqlite3mc-run\fR warns about the ones it can recognize.
+\fBsqlite3mc-run\fR warns about the ones it can recognize: before the start
+(the program, the interpreter of a script, and Python's \fB_sqlite3\fR module),
+and when a program exits that made no call to the drop-in library but has
+another copy of SQLite loaded (Linux, BSD, macOS).
 The password is in the memory of the process while it runs; anyone who can
 read that memory (the same user with a debugger, root) can read it.
 Each process asks for itself; programs started by \fIprogram\fR ask again.
 See \fIdocs/auto-encrypt-wrapper.md\fR for the security model and all limits.
 .SH EXIT STATUS
 The exit status of \fIprogram\fR; 127 if it can't be started; 2 for usage
-errors. With \fB\-\-check\fR: 0 if the program can be wrapped, 1 if not.
+errors; with \fB\-\-encrypt=always\fR, 1 if the program is not started
+because it would bypass the library, and 125 if it used its own copy of
+SQLite (noticed at its exit). With \fB\-\-check\fR: 0 if the program can be
+wrapped, 1 if not.
 .SH EXAMPLES
 .nf
 sqlite3mc-run sqlite3 notes.db

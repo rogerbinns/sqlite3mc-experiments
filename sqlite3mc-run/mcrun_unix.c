@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 #endif
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -35,6 +36,13 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#else
+#include <link.h>
+#endif
 
 #include "mcrun.h"
 
@@ -165,16 +173,173 @@ void mcOsInit(void (*xAtExit)(void))
   atexit(xAtExit);
 }
 
+/* ------------------------------------------------------------------ other copies of SQLite */
+
+/* Identity of the file this library was loaded from; 0 if found */
+static int mcThisLibraryId(struct stat* pSt)
+{
+  Dl_info info;
+  if (dladdr((void*) mcThisLibraryId, &info) == 0 || info.dli_fname == NULL) return -1;
+  return stat(info.dli_fname, pSt);
+}
+
+/* Is zPath this library (under any name)? */
+static int mcIsThisLibrary(const char* zPath)
+{
+  struct stat self, st;
+  return mcThisLibraryId(&self) == 0 && stat(zPath, &st) == 0 && st.st_dev == self.st_dev && st.st_ino == self.st_ino;
+}
+
+/* "SQLite format 3" and its terminating zero: the start of every database file */
+static const char mcSqliteMagic[16] = "SQLite format 3";
+
+#ifdef __APPLE__
+
+/*
+** macOS: the images dyld has loaded, searched in their __TEXT segment
+** (code and constants). Libraries in /usr/lib and /System are skipped: they
+** live in the dyld shared cache, and Apple's frameworks load Apple's
+** libsqlite3 into many programs that never open a database themselves
+** (whether DYLD_LIBRARY_PATH replaces it is an open question, see
+** docs/auto-encrypt-wrapper.md, section 4.2).
+*/
+int mcOsFindOtherSqlite(char* zOut, int nOut)
+{
+  Dl_info self;
+  uint32_t i, n = _dyld_image_count();
+  if (dladdr((void*) mcOsFindOtherSqlite, &self) == 0) self.dli_fbase = NULL;
+  for (i = 0; i < n; ++i)
+  {
+    const struct mach_header* h = _dyld_get_image_header(i);
+    const char* zName = _dyld_get_image_name(i);
+    unsigned long size = 0;
+    uint8_t* p;
+    if (h == NULL || zName == NULL || (const void*) h == self.dli_fbase) continue;
+    if (strncmp(zName, "/usr/lib/", 9) == 0 || strncmp(zName, "/System/", 8) == 0) continue;
+#ifdef __LP64__
+    p = getsegmentdata((const struct mach_header_64*) h, "__TEXT", &size);
+#else
+    p = getsegmentdata(h, "__TEXT", &size);
+#endif
+    if (p == NULL || memmem(p, size, mcSqliteMagic, sizeof(mcSqliteMagic)) == NULL) continue;
+    if (mcIsThisLibrary(zName)) continue;
+    snprintf(zOut, (size_t) nOut, "%s", zName);
+    return 1;
+  }
+  return 0;
+}
+
+#else
+
+/*
+** Linux and the BSDs: the loaded objects (dl_iterate_phdr), searched in
+** their read-only data segments, where constants are. Current linkers keep
+** code in a segment of its own (-z separate-code), which is not searched:
+** that makes the search of a big program (clang with libLLVM) take a few
+** milliseconds instead of 25. An object without a read-only data segment
+** has its constants with the code, which is searched then. This library is
+** recognized by the address of one of its functions.
+*/
+typedef struct McScan
+{
+  char* zOut;
+  int nOut;
+} McScan;
+
+static int mcScanObject(struct dl_phdr_info* info, size_t size, void* pArg)
+{
+  McScan* s = (McScan*) pArg;
+  /* The element type is ElfW(Phdr) on glibc and Elf_Phdr on the BSDs */
+  const __typeof__(info->dlpi_phdr[0])* ph = info->dlpi_phdr;
+  uintptr_t self = (uintptr_t) mcScanObject;
+  int i, found = 0, skipCode = 0;
+  (void) size;
+  for (i = 0; i < info->dlpi_phnum; ++i)
+  {
+    uintptr_t a = (uintptr_t) info->dlpi_addr + ph[i].p_vaddr;
+    if (ph[i].p_type != PT_LOAD) continue;
+    if (self >= a && self < a + ph[i].p_memsz) return 0;   /* this library */
+    if ((ph[i].p_flags & (PF_R | PF_W | PF_X)) == PF_R) skipCode = 1;
+  }
+  for (i = 0; i < info->dlpi_phnum && !found; ++i)
+  {
+    const void* a = (const void*) (info->dlpi_addr + ph[i].p_vaddr);
+    if (ph[i].p_type != PT_LOAD || !(ph[i].p_flags & PF_R) || (ph[i].p_flags & PF_W)) continue;
+    if (skipCode && (ph[i].p_flags & PF_X)) continue;
+    /* p_filesz: the part backed by the file; the rest of p_memsz is zero-filled */
+    found = memmem(a, ph[i].p_filesz, mcSqliteMagic, sizeof(mcSqliteMagic)) != NULL;
+  }
+  if (!found) return 0;
+  if (info->dlpi_name != NULL && info->dlpi_name[0])
+  {
+    if (mcIsThisLibrary(info->dlpi_name)) return 0;
+    snprintf(s->zOut, (size_t) s->nOut, "%s", info->dlpi_name);
+  }
+  else
+  {
+    /* The program itself has no name in the list */
+    ssize_t n = readlink("/proc/self/exe", s->zOut, (size_t) s->nOut - 1);
+    if (n > 0) s->zOut[n] = 0;
+    else snprintf(s->zOut, (size_t) s->nOut, "the program %s", mcOsProgramName());
+  }
+  return 1;   /* stops dl_iterate_phdr */
+}
+
+int mcOsFindOtherSqlite(char* zOut, int nOut)
+{
+  McScan s;
+  s.zOut = zOut;
+  s.nOut = nOut;
+  return dl_iterate_phdr(mcScanObject, &s) != 0;
+}
+
+#endif
+
+/* ------------------------------------------------------------------ loading */
+
+/* At exit(): the check of mcrun.c; it may replace the exit status */
+static void mcRunExitHandler(void)
+{
+  int status = mcRunExitCheck();
+  if (status != 0)
+  {
+    /*
+    ** exit() must not be called again from an exit handler; _exit() ends the
+    ** process at once. Flush stdio first, which exit() would have done after
+    ** the handlers. Exit handlers registered before this one (at the loading
+    ** of libraries loaded before this library) are skipped.
+    */
+    fflush(NULL);
+    _exit(status);
+  }
+}
+
 /*
 ** SQLITE3MC_RUN_CHILDREN=0: programs started by the application don't get
 ** the drop-in library. Runs when the library is loaded, before main().
 */
 static void mcStripPreload(const char* zVar, const char* zLib, char* zOut, size_t nOut);
 
+static int mcRunRequested = 0;   /* SQLITE3MC_RUN=1 when the library was loaded */
+
+int mcOsRunRequested(void)
+{
+  return mcRunRequested;
+}
+
 __attribute__((constructor)) static void mcRunConstructor(void)
 {
+  const char* zRun = getenv("SQLITE3MC_RUN");
   const char* zChildren = getenv("SQLITE3MC_RUN_CHILDREN");
-  if (zChildren != NULL && strcmp(zChildren, "0") == 0 && getenv("SQLITE3MC_RUN") != NULL)
+  /*
+  ** Remember the request before it is removed from the environment below:
+  ** sqlite3mc_run_init runs later, at the program's first SQLite call, and
+  ** must still activate the hooks in this process.
+  */
+  mcRunRequested = (zRun != NULL && strcmp(zRun, "1") == 0);
+  /* Registered now, not at the first SQLite call: the point is to notice programs that never make one */
+  if (mcRunRequested) atexit(mcRunExitHandler);
+  if (zChildren != NULL && strcmp(zChildren, "0") == 0 && zRun != NULL)
   {
 #ifdef __APPLE__
     static const char* const vars[] = { "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", NULL };
@@ -648,9 +813,8 @@ static int mcAskpassChoice(const McUiRequest* req, int* pChoice)
   rc = mcAskpass(req, "choice", zText, ans, &n);
   free(zText);
   if (rc != MC_UI_OK) return rc;
-  if (n >= 1 && (ans[0] == 'e' || ans[0] == 'E' || ans[0] == 'y' || ans[0] == 'Y')) *pChoice = MC_CHOICE_ENCRYPT;
-  else if (n >= 2 && (ans[0] == 'n' || ans[0] == 'N') && (ans[1] == 'e' || ans[1] == 'E')) *pChoice = MC_CHOICE_NEVER;
-  else *pChoice = MC_CHOICE_LATER;
+  *pChoice = mcParseChoice(ans, n);
+  mcOsZero(ans, sizeof(ans));   /* a confused askpass program may have printed a password */
   return MC_UI_OK;
 }
 

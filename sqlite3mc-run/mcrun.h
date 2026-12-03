@@ -53,6 +53,14 @@ void mcOsZero(void* p, size_t n);
 /* Value of an environment variable (UTF-8), or NULL */
 const char* mcOsGetenv(const char* zName);
 
+/*
+** Was the library loaded with SQLITE3MC_RUN=1 in the environment (set by the
+** launcher)? Not the same as mcOsGetenv("SQLITE3MC_RUN"): for --no-children
+** the platform part removes the variable from the environment when the
+** library is loaded, so that programs the application starts don't see it.
+*/
+int mcOsRunRequested(void);
+
 /* Short name of the running program, for prompts */
 const char* mcOsProgramName(void);
 
@@ -72,6 +80,25 @@ void mcOsNotify(const char* zMsg);
 
 /* Called once at initialization: register exit handler etc. */
 void mcOsInit(void (*xAtExit)(void));
+
+/*
+** Another copy of SQLite in this process: a loaded program or library other
+** than this one that contains SQLite itself. Every build of SQLite carries
+** the 16 bytes "SQLite format 3\0" of the database header as a constant,
+** which is what is looked for. On success the path of the first such file
+** is in zOut and the result is 1; 0 if there is none, or if the platform
+** can't tell (Windows).
+*/
+int mcOsFindOtherSqlite(char* zOut, int nOut);
+
+/*
+** The check at the exit of a process that was started with SQLITE3MC_RUN=1
+** (mcrun.c): did the program use this library, or a copy of SQLite of its
+** own? The platform part calls it at exit() (not when the process is
+** killed or ends with _exit). Returns 0, or an exit status the process must
+** end with instead of its own (with SQLITE3MC_RUN_ENCRYPT=always).
+*/
+int mcRunExitCheck(void);
 
 /* ------------------------------------------------------------------ UI */
 
@@ -97,8 +124,18 @@ enum
 {
   MC_CHOICE_ENCRYPT = 0,
   MC_CHOICE_LATER = 1,    /* not now (not again in this process) */
-  MC_CHOICE_NEVER = 2     /* never for this file (remembered in the decisions file) */
+  MC_CHOICE_NEVER = 2,    /* never for this file (remembered in the decisions file) */
+  MC_CHOICE_UNKNOWN = 3   /* an askpass program's answer was none of these: not now, with a warning */
 };
+
+/*
+** The answer of an askpass program to the "choice" question (n bytes, not
+** terminated): MC_CHOICE_ENCRYPT for "encrypt" (or "e", "yes", "y"),
+** MC_CHOICE_LATER for "later" ("l", "not now", "no", "n"), MC_CHOICE_NEVER
+** for "never" ("v"), ignoring case and surrounding blanks; anything else,
+** including an empty answer, is MC_CHOICE_UNKNOWN.
+*/
+int mcParseChoice(const unsigned char* z, int n);
 
 typedef struct McUiRequest
 {

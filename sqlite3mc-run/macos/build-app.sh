@@ -10,8 +10,8 @@
 # Contents/Resources, so it can be moved anywhere (launchers it creates refer
 # to it, though).
 #
-# NOT TESTED on a Mac. On Linux, test/macos-bundle-test.sh runs this script
-# with stand-ins for osacompile, PlistBuddy and codesign to check the layout.
+# test/macos-bundle-test.sh runs this script and checks the bundle: on a Mac
+# with the real osacompile, PlistBuddy and codesign, on Linux with stand-ins.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "$1" && pwd)
@@ -24,13 +24,32 @@ for f in libsqlite3.dylib sqlite3mc-run; do
 done
 
 rm -rf "$APP"
-# 1. The applet: Contents/MacOS/applet, Contents/Resources/Scripts/main.scpt, Info.plist
+# 1. The applet: Contents/Resources/Scripts/main.scpt, Info.plist, and the
+#    executable Contents/MacOS/droplet. osacompile names it "droplet" (and
+#    the icon droplet.icns) because the script has an "on open" handler; a
+#    script without one gets "applet".
 osacompile -o "$APP" "$here/sqlite3mc-run-app.applescript"
 
-# 2. Our keys (identifier, drop targets) into the Info.plist osacompile wrote
+# 2. Our keys (identifier, name, version, drop targets, the Apple events
+#    usage text) into the Info.plist osacompile wrote.
+#    PlistBuddy's Merge skips keys that exist already ("Duplicate Entry Was
+#    Skipped"), so each key of Info-additions.plist that osacompile also
+#    writes is deleted first; test/macos-bundle-test.sh checks that every key
+#    of Info-additions.plist ends up with our value.
+#    osacompile also writes a usage text for each protected resource a script
+#    might use (camera, microphone, photos, contacts, calendars, reminders,
+#    music, HomeKit, Siri, administrator rights). This app uses none of them,
+#    and a usage text in the bundle claims a use; they go. LSRequiresCarbon
+#    dates from Mac OS 9 and PowerPC and means nothing on current macOS.
 sed "s|@VERSION@|$VERSION|" "$here/Info-additions.plist" > "$B/Info-additions.plist"
-"$PLISTBUDDY" -c "Delete :CFBundleDocumentTypes" "$APP/Contents/Info.plist" 2>/dev/null || true
-"$PLISTBUDDY" -c "Delete :CFBundleIdentifier" "$APP/Contents/Info.plist" 2>/dev/null || true
+for key in CFBundleIdentifier CFBundleName CFBundleDisplayName CFBundleShortVersionString \
+           CFBundleDocumentTypes NSAppleEventsUsageDescription \
+           NSAppleMusicUsageDescription NSCalendarsUsageDescription NSCameraUsageDescription \
+           NSContactsUsageDescription NSHomeKitUsageDescription NSMicrophoneUsageDescription \
+           NSPhotoLibraryUsageDescription NSRemindersUsageDescription NSSiriUsageDescription \
+           NSSystemAdministrationUsageDescription LSRequiresCarbon; do
+  "$PLISTBUDDY" -c "Delete :$key" "$APP/Contents/Info.plist" 2>/dev/null || true
+done
 "$PLISTBUDDY" -c "Merge $B/Info-additions.plist" "$APP/Contents/Info.plist"
 
 # 3. The library and the launcher

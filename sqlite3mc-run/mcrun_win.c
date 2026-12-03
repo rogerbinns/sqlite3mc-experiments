@@ -279,6 +279,25 @@ void mcOsInit(void (*xAtExit)(void))
   atexit(xAtExit);
 }
 
+/*
+** Not done on Windows: the launcher patches the imports of sqlite3.dll only,
+** so a program with SQLite compiled in is not wrapped and nothing says so
+** after the start (docs/auto-encrypt-wrapper.md, section 13).
+*/
+int mcOsFindOtherSqlite(char* zOut, int nOut)
+{
+  (void) zOut;
+  (void) nOut;
+  return 0;
+}
+
+/* Windows does not wrap child processes, so the variable is never removed */
+int mcOsRunRequested(void)
+{
+  const char* z = mcOsGetenv("SQLITE3MC_RUN");
+  return z != NULL && strcmp(z, "1") == 0;
+}
+
 /* ------------------------------------------------------------------ askpass */
 
 /* Append an argument to a command line, quoted as CommandLineToArgvW expects */
@@ -407,9 +426,8 @@ static int mcAskpassChoice(const McUiRequest* req, int* pChoice)
   rc = mcAskpass(req, "choice", zText, ans, &n);
   free(zText);
   if (rc != MC_UI_OK) return rc;
-  if (n >= 1 && (ans[0] == 'e' || ans[0] == 'E' || ans[0] == 'y' || ans[0] == 'Y')) *pChoice = MC_CHOICE_ENCRYPT;
-  else if (n >= 2 && (ans[0] == 'n' || ans[0] == 'N') && (ans[1] == 'e' || ans[1] == 'E')) *pChoice = MC_CHOICE_NEVER;
-  else *pChoice = MC_CHOICE_LATER;
+  *pChoice = mcParseChoice(ans, n);
+  mcOsZero(ans, sizeof(ans));   /* a confused askpass program may have printed a password */
   return MC_UI_OK;
 }
 
