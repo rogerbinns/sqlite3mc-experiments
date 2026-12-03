@@ -9,7 +9,12 @@
 -- Passwords and errors appear in dialogs (sqlite3mc-run --ui=gui, and
 -- SQLITE3MC_RUN_GUI_ERRORS=1 for the library and the launcher).
 --
--- NOT TESTED: written without access to a Mac (see docs/auto-encrypt-wrapper.md).
+-- The app (and a launcher) stays open, in the Dock, while the programs it
+-- started run: macOS gives keyboard focus to a dialog only when it comes from
+-- the frontmost app or its children (cooperative activation). Detached, the
+-- password and "Run anyway?" dialogs opened behind Finder (found on a Mac).
+--
+-- Tested on a Mac (macOS 27, see docs/auto-encrypt-wrapper.md, section 1.3).
 -- License: MIT
 
 property appTitle : "SQLite3MC Run"
@@ -37,21 +42,33 @@ on displayName(itemPath)
 	return n
 end displayName
 
--- The shell command that runs a program with encryption, detached from this applet.
--- Without a terminal sqlite3mc-run asks "Run anyway?" itself if the program
--- can't be wrapped (SIP, hardened runtime, its own SQLite).
+-- The shell command that runs a program with encryption. It ends when the
+-- program does (see the top: the applet waits, to keep the dialogs in front);
+-- its exit status is ignored, because sqlite3mc-run reports its own errors in
+-- dialogs (SQLITE3MC_RUN_GUI_ERRORS=1). Without a terminal sqlite3mc-run asks
+-- "Run anyway?" itself if the program can't be wrapped (SIP, hardened
+-- runtime, its own SQLite).
 on runCommand(exePath)
-	return "SQLITE3MC_RUN_GUI_ERRORS=1 " & quoted form of runnerPath() & " --ui=gui -- " & quoted form of exePath & " < /dev/null > /dev/null 2>&1 &"
+	return "SQLITE3MC_RUN_GUI_ERRORS=1 " & quoted form of runnerPath() & " --ui=gui -- " & quoted form of exePath & " < /dev/null > /dev/null 2>&1"
 end runCommand
 
+-- Run programs (paths of .app bundles or executables) at the same time, and
+-- wait until all have ended.
+on runPrograms(itemPaths)
+	set cmd to ""
+	repeat with itemPath in itemPaths
+		try
+			set exePath to executableFor(itemPath as text)
+			set cmd to cmd & "{ " & runCommand(exePath) & "; } & "
+		on error errText
+			display alert appTitle message "Can't find the program in " & itemPath & ":" & return & errText as critical
+		end try
+	end repeat
+	if cmd is not "" then do shell script cmd & "wait; true"
+end runPrograms
+
 on runProgram(itemPath)
-	try
-		set exePath to executableFor(itemPath)
-	on error errText
-		display alert appTitle message "Can't find the program in " & itemPath & ":" & return & errText as critical
-		return
-	end try
-	do shell script runCommand(exePath)
+	runPrograms({itemPath})
 end runProgram
 
 -- Quote a string as an AppleScript string literal
@@ -77,7 +94,7 @@ on createLauncher(itemPath)
 	set destDir to (POSIX path of (path to home folder)) & "Applications"
 	set dest to destDir & "/" & appName & ".app"
 	set src to "-- Created by SQLite3MC Run for " & itemPath & linefeed & ¬
-		"do shell script " & asLiteral(runCommand(exePath)) & linefeed
+		"do shell script " & asLiteral(runCommand(exePath) & "; true") & linefeed
 	set srcFile to do shell script "mktemp -t sqlite3mc-run-launcher"
 	do shell script "mkdir -p " & quoted form of destDir & " && printf '%s' " & quoted form of src & " > " & quoted form of srcFile
 	do shell script "rm -rf " & quoted form of dest & " && osacompile -o " & quoted form of dest & " " & quoted form of srcFile & " && rm -f " & quoted form of srcFile
@@ -121,9 +138,12 @@ on run
 	end try
 end run
 
--- Programs dropped on the app or its Dock icon
+-- Programs dropped on the app or its Dock icon (several at once run side by
+-- side; drops while they run are queued by macOS until they have ended)
 on open droppedItems
+	set itemPaths to {}
 	repeat with anItem in droppedItems
-		runProgram(POSIX path of anItem)
+		set end of itemPaths to POSIX path of anItem
 	end repeat
+	runPrograms(itemPaths)
 end open
