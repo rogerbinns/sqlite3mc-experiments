@@ -279,6 +279,18 @@ void mcOsInit(void (*xAtExit)(void))
   atexit(xAtExit);
 }
 
+/*
+** Not done on Windows: the launcher patches the imports of sqlite3.dll only,
+** so a program with SQLite compiled in is not wrapped and nothing says so
+** after the start (docs/auto-encrypt-wrapper.md, section 13).
+*/
+int mcOsFindOtherSqlite(char* zOut, int nOut)
+{
+  (void) zOut;
+  (void) nOut;
+  return 0;
+}
+
 /* Windows does not wrap child processes, so the variable is never removed */
 int mcOsRunRequested(void)
 {

@@ -81,6 +81,25 @@ void mcOsNotify(const char* zMsg);
 /* Called once at initialization: register exit handler etc. */
 void mcOsInit(void (*xAtExit)(void));
 
+/*
+** Another copy of SQLite in this process: a loaded program or library other
+** than this one that contains SQLite itself. Every build of SQLite carries
+** the 16 bytes "SQLite format 3\0" of the database header as a constant,
+** which is what is looked for. On success the path of the first such file
+** is in zOut and the result is 1; 0 if there is none, or if the platform
+** can't tell (Windows).
+*/
+int mcOsFindOtherSqlite(char* zOut, int nOut);
+
+/*
+** The check at the exit of a process that was started with SQLITE3MC_RUN=1
+** (mcrun.c): did the program use this library, or a copy of SQLite of its
+** own? The platform part calls it at exit() (not when the process is
+** killed or ends with _exit). Returns 0, or an exit status the process must
+** end with instead of its own (with SQLITE3MC_RUN_ENCRYPT=always).
+*/
+int mcRunExitCheck(void);
+
 /* ------------------------------------------------------------------ UI */
 
 enum

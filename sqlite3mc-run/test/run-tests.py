@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 
+DARWIN = sys.platform == "darwin"
 BUILD = os.path.abspath(sys.argv[1])
 WORK = os.path.abspath(sys.argv[2])
 ONLY = sys.argv[3:]
@@ -135,7 +136,8 @@ class Wrapped:
         return [a.split("\t")[0] for a in self.asks]
 
 
-def run_wrapped(argv, answers="", opts=(), env_extra=None, cwd=None, timeout=120, ui_askpass=True, stdin=None):
+def run_wrapped(argv, answers="", opts=(), env_extra=None, cwd=None, timeout=120, ui_askpass=True, stdin=None,
+                verbose=True):
     log = os.path.join(WORK, "ask.log")
     for f in (log, log + ".count"):
         if os.path.exists(f):
@@ -145,7 +147,7 @@ def run_wrapped(argv, answers="", opts=(), env_extra=None, cwd=None, timeout=120
     env["ASKPASS_ANSWERS"] = answers
     if env_extra:
         env.update(env_extra)
-    cmd = [RUN, "-v"] + (["--askpass=" + ASKPASS] if ui_askpass else []) + list(opts) + ["--"] + list(argv)
+    cmd = [RUN] + (["-v"] if verbose else []) + (["--askpass=" + ASKPASS] if ui_askpass else []) + list(opts) + ["--"] + list(argv)
     r = subprocess.run(cmd, env=env, cwd=cwd or WORK, capture_output=True, text=True, timeout=timeout,
                        stdin=stdin if stdin is not None else subprocess.DEVNULL, start_new_session=True)
     asks = open(log).read().splitlines() if os.path.exists(log) else []
@@ -465,17 +467,50 @@ def test_tty():
     check(p in text, "prompt names the database")
 
 
+AMALG = os.path.join(HERE, "..", "..", "src")
+_own_sqlite = {}
+
+
+def own_sqlite(kind):
+    """Programs with SQLite compiled in (plain SQLite, not ours), built once:
+    "exe": a program that prints the SQLite version (opens no database);
+    "lib": a shared library with SQLite inside and one exported function
+    own_write(path), which creates a table in a database: what the _sqlite3
+    module of the python.org Python on macOS is, a module with its own SQLite.
+    Returns the path, or None if the build failed."""
+    if not _own_sqlite:
+        obj = os.path.join(WORK, "own-sqlite3.o")
+        r = subprocess.run(["cc", "-O0", "-w", "-fPIC", "-fvisibility=hidden", "-c", os.path.join(AMALG, "sqlite3.c"),
+                            "-o", obj], capture_output=True, text=True)
+        if r.returncode != 0:
+            check(False, "build SQLite for the programs with their own SQLite", r.stderr[-300:])
+            _own_sqlite["exe"] = _own_sqlite["lib"] = None
+            return None
+        src = os.path.join(WORK, "static.c")
+        with open(src, "w") as f:
+            f.write('#include "sqlite3.h"\n#include <stdio.h>\nint main(){printf("%s\\n", sqlite3_libversion());return 0;}\n')
+        exe = os.path.join(WORK, "static-app")
+        r = subprocess.run(["cc", "-w", "-I", AMALG, src, obj, "-o", exe, "-lpthread", "-lm"], capture_output=True, text=True)
+        _own_sqlite["exe"] = exe if r.returncode == 0 else None
+        src = os.path.join(WORK, "ownlib.c")
+        with open(src, "w") as f:
+            f.write('#include "sqlite3.h"\n__attribute__((visibility("default"))) int own_write(const char* path) {\n'
+                    '  sqlite3* db; int rc = sqlite3_open(path, &db);\n'
+                    '  if (rc == SQLITE_OK) rc = sqlite3_exec(db, "CREATE TABLE t(x); INSERT INTO t VALUES(1)", 0, 0, 0);\n'
+                    '  sqlite3_close(db); return rc;\n}\n')
+        lib = os.path.join(WORK, "libownsqlite" + (".dylib" if DARWIN else ".so"))
+        r = subprocess.run(["cc", "-w", "-shared", "-fPIC", "-I", AMALG, src, obj, "-o", lib, "-lpthread", "-lm"],
+                           capture_output=True, text=True)
+        _own_sqlite["lib"] = lib if r.returncode == 0 else None
+        if r.returncode != 0:
+            check(False, "build a library with its own SQLite", r.stderr[-300:])
+    return _own_sqlite[kind]
+
+
 def test_static_detection():
     print("programs the wrapper can't affect are recognized")
-    src = os.path.join(WORK, "static.c")
-    with open(src, "w") as f:
-        f.write('#include "sqlite3.h"\n#include <stdio.h>\nint main(){printf("%s\\n", sqlite3_libversion());return 0;}\n')
-    exe = os.path.join(WORK, "static-app")
-    amalg = os.path.join(HERE, "..", "..", "src")
-    r = subprocess.run(["cc", "-O0", "-w", "-I", amalg, src, os.path.join(amalg, "sqlite3.c"), "-o", exe, "-lpthread", "-lm"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        check(False, "build static test program", r.stderr[-300:])
+    exe = own_sqlite("exe")
+    if exe is None:
         return
     w = run_wrapped([exe])
     check("contains its own copy of SQLite" in w.err, "statically linked SQLite: warning", w.err)
@@ -483,6 +518,54 @@ def test_static_detection():
     check(r.returncode == 1, "--check exits 1")
     r = subprocess.run([RUN, "--check", sys.executable], capture_output=True, text=True)
     check(r.returncode == 0, "--check python3 exits 0", r.stderr)
+
+
+def test_own_sqlite():
+    print("a program that uses its own SQLite instead of ours is reported (at the start or at its exit)")
+    exe, lib = own_sqlite("exe"), own_sqlite("lib")
+    if exe is None or lib is None:
+        return
+    # A module with SQLite inside, loaded at run time (like python.org's _sqlite3 on macOS):
+    # the launcher can't see it before the start, the library reports it at exit
+    p = os.path.join(WORK, "own.db")
+    app = py_app(f"import ctypes, sys; sys.exit(ctypes.CDLL({lib!r}).own_write(sys.argv[1].encode()))") + [p]
+    for f in (p, p + "-journal"):
+        if os.path.exists(f):
+            os.remove(f)
+    w = run_wrapped(app, answers="encrypt|x|x")
+    check(w.rc == 0 and len(w.asks) == 0 and read_plain(p) == 1, "module: runs, database plaintext, nothing asked", w.err[-300:])
+    check("did not use SQLite3 Multiple Ciphers" in w.err and lib in w.err and "NOT encrypted" in w.err,
+          "module: warning at exit names the file", w.err[-400:])
+    os.remove(p)
+    w = run_wrapped(app, opts=["--encrypt=always"])
+    check(w.rc == 125 and "NOT encrypted" in w.err and "125" in w.err, "module, --encrypt=always: exit status 125",
+          f"rc={w.rc} {w.err[-300:]}")
+    w = run_wrapped(app, verbose=False)
+    check("NOT encrypted" in w.err, "module: warned without -v too", w.err[-300:])
+    # Statically linked: the launcher warns before the start, and refuses with --encrypt=always
+    w = run_wrapped([exe])
+    check(w.rc == 0 and "contains its own copy of SQLite" in w.err and "did not use SQLite3 Multiple Ciphers" in w.err,
+          "static program: warned before and at exit", w.err[-400:])
+    w = run_wrapped([exe], opts=["--encrypt=always"])
+    check(w.rc == 1 and "not running" in w.err and w.out == "", "static program, --encrypt=always: not started",
+          f"rc={w.rc} {w.err[-300:]}")
+    # A Python whose sqlite3 module has SQLite inside: a stand-in interpreter that answers the
+    # launcher's question for the module's path with the library above
+    fake = os.path.join(WORK, "fakepy", "python3")
+    os.makedirs(os.path.dirname(fake), exist_ok=True)
+    with open(fake, "w") as f:
+        f.write(f"#!/bin/sh\n[ \"$1\" = -I ] && echo {lib}\nexit 0\n")
+    os.chmod(fake, 0o755)
+    r = subprocess.run([RUN, "--check", fake], capture_output=True, text=True, env=base_env())
+    check(r.returncode == 1 and "its sqlite3 module" in r.stderr and "contains its own copy" in r.stderr,
+          "Python with a static sqlite3 module: --check warns, exits 1", r.stderr[-300:])
+    w = run_wrapped([fake], opts=["--encrypt=always"])
+    check(w.rc == 1 and "not running" in w.err, "Python with a static sqlite3 module, --encrypt=always: not started",
+          w.err[-300:])
+    # Programs that open no database: no warning; -v says so for the launched program only
+    w = run_wrapped(py_app("import subprocess, sys; subprocess.run([sys.executable, '-c', 'pass'])"), opts=["--encrypt=always"])
+    check(w.rc == 0 and "NOT encrypted" not in w.err, "no database opened: no warning, exit status 0", w.err[-300:])
+    check(w.err.count("opened no database") == 1, "-v: 'opened no database', once (not for the child)", w.err[-300:])
 
 
 def test_children():
@@ -524,7 +607,7 @@ def test_no_terminal_messages():
 TESTS = [test_detect, test_once_per_file, test_wrong_password, test_cancel, test_encrypt_rollback,
          test_encrypt_wal, test_encrypt_new, test_later_never, test_choice_answers, test_password_mismatch, test_policy,
          test_no_ui, test_always_cancel, test_busy_connection, test_attach, test_tty, test_static_detection,
-         test_children, test_no_terminal_messages]
+         test_own_sqlite, test_children, test_no_terminal_messages]
 
 
 def main():

@@ -543,12 +543,59 @@ Before starting the program, the launcher checks it (`--check` does only this):
   string `SQLite format 3`, it has its own SQLite: warns. For example:
   `sqlite3mc-run: /usr/bin/sqlite3 contains its own copy of SQLite (statically
   linked); databases it opens with that copy are NOT encrypted`.
-- for scripts, the interpreter of the `#!` line is checked as well.
+- for scripts, the interpreter of the `#!` line is checked as well;
+- for Python (a program or interpreter named `python`, `python3`,
+  `python3.12`, ...), the module `_sqlite3`, which `import sqlite3` loads
+  later: the launcher asks the interpreter where it is (`python3 -I -S -c`
+  with `importlib.util.find_spec`, which does not import it) and checks that
+  file the same way. The python.org installers for macOS build `_sqlite3`
+  with SQLite inside; on the Mac, such a Python ran through the wrapper, wrote
+  its database unencrypted, and nothing said so.
 
-The check is a heuristic. It misses SQLite inside a library the program loads,
-such as Firefox's `libxul.so`, and the "contains `SQLite format 3`" test can
-give false positives (a program that only mentions the string). It never
-blocks the program; it only warns.
+The check is a heuristic. It misses SQLite inside other libraries the program
+loads, such as Firefox's `libxul.so`, and the "contains `SQLite format 3`"
+test can give false positives (a program that only mentions the string).
+With `--encrypt=ask` or `never` it only warns (a dialog asks "Run anyway?"
+when there is no terminal). With `--encrypt=always`, which promises that
+nothing is written unencrypted, the launcher does not start the program
+(exit status 1).
+
+**The check at exit.** What the launcher can't see, the library reports when
+the program exits. The library is loaded into the program (preloaded, or
+inserted on macOS) even when the program never calls it. At `exit()` it
+knows whether the program made a single SQLite call into it. If not, it
+searches the files loaded in the process for another copy of SQLite (the
+same `SQLite format 3` constant, in the read-only data of each loaded
+object: `dl_iterate_phdr` on Linux and the BSDs, the `__TEXT` segment of each
+dyld image on macOS):
+
+| our library used? | another SQLite loaded? | result |
+|---|---|---|
+| yes | (not searched) | nothing; the hooks saw every database |
+| no | yes | a warning, also without `-v`: `sqlite3mc-run: python3 (process 4711) did not use SQLite3 Multiple Ciphers: it has its own copy of SQLite in /path/_sqlite3.so. Databases it opened with that copy are NOT encrypted.` In a dialog and the log file when there is no terminal. With `--encrypt=always`, the exit status becomes **125** (as `env`, `nice` and `timeout` use it for "the wrapper failed") |
+| no | no | the program opened no database, which is fine: no warning. With `-v`, the program started by the launcher (not every program it starts) says `opened no database` |
+
+Why this condition: a warning for "the library was never used" alone would
+fire for every program that legitimately opens no database (a script, a
+`--help`, every child process of a wrapped shell or `make`). A warning for
+"another copy is loaded" alone would fire for programs that use our library
+and merely carry an unused SQLite. Both together mean that the program's
+databases went past the wrapper.
+
+Limits: the check runs at `exit()` and not when the process is killed by a
+signal or ends with `_exit()`, and a program may close standard error before
+(coreutils programs do; the dialog and log file still work then). The
+exit status can only be replaced, so with `--encrypt=always` the data was
+already written unencrypted when the 125 comes; the launcher's check before
+the start catches the common cases before anything is written. A program
+that uses our library and also another copy is not reported. Static
+executables without a dynamic loader don't load the library at all; only the
+launcher's check covers them. On macOS, libraries in `/usr/lib` and
+`/System` are not searched: Apple's frameworks load Apple's libsqlite3 into
+many programs that never open a database. The search reads the read-only
+data of every loaded file, about 2 ms at the exit of a Python that loaded
+`ssl` and 11 ms for `clang` (libLLVM), measured on Linux; it is done only
+when our library was not used. Not done on Windows (section 13).
 
 ---
 

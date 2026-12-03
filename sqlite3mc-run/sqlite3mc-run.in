@@ -172,6 +172,17 @@ done
 prog=$(command -v "$1" 2>/dev/null)
 [ -n "$prog" ] || die 127 "$1: command not found"
 
+# own_sqlite FILE: true if FILE does not link libsqlite3 but contains SQLite
+# itself (statically linked). Every build of SQLite has the string of the
+# database header, "SQLite format 3", among its constants.
+own_sqlite() {
+  case "$os" in
+    Darwin) command -v otool >/dev/null 2>&1 && otool -L "$1" 2>/dev/null | grep -q 'libsqlite3' && return 1 ;;
+    *)      command -v ldd >/dev/null 2>&1 && ldd "$1" 2>/dev/null | grep -q 'libsqlite3\.so' && return 1 ;;
+  esac
+  LC_ALL=C grep -q -a -F 'SQLite format 3' "$1" 2>/dev/null
+}
+
 # check_binary FILE: warn about what prevents the drop-in library from being used
 problems=0
 check_binary() {
@@ -209,11 +220,31 @@ check_binary() {
       fi ;;
   esac
   # Not linked against libsqlite3: does it contain its own SQLite?
-  if LC_ALL=C grep -q -a -F 'SQLite format 3' "$f" 2>/dev/null; then
+  if own_sqlite "$f"; then
     warn "$f contains its own copy of SQLite (statically linked); databases it opens with that copy are NOT encrypted"
     problems=1
   elif [ "$verbose" = 1 ] || [ $check_only = 1 ]; then
     warn "$f does not link libsqlite3 itself; fine if it loads it at run time (Python, Perl, PHP, Ruby, Tcl modules do)"
+  fi
+}
+
+# check_python FILE: Python's sqlite3 module is the extension module _sqlite3,
+# which is loaded only at "import sqlite3". It may contain SQLite itself
+# (the python.org installers for macOS link it statically): the interpreter
+# then looks fine to check_binary, yet nothing is encrypted. Ask the
+# interpreter where the module is, without importing it (-I -S: no user or
+# site packages, nothing but the standard library).
+check_python() {
+  case "$(basename "$1")" in *-config) return 0 ;; python|python[0-9]|python[0-9].[0-9]*) ;; *) return 0 ;; esac
+  m=$("$1" -I -S -c 'import importlib.util as u; s = u.find_spec("_sqlite3"); print(s.origin if s and s.origin else "")' 2>/dev/null)
+  # "built-in" (part of the interpreter, which check_binary has looked at), none, or an old Python
+  [ -f "$m" ] || return 0
+  if own_sqlite "$m"; then
+    warn "$1: its sqlite3 module $m contains its own copy of SQLite (statically linked); databases Python opens are NOT encrypted"
+    warn "(use a Python that links libsqlite3, e.g. Homebrew's or the distribution's python3)"
+    problems=1
+  elif [ "$verbose" = 1 ] || [ $check_only = 1 ]; then
+    warn "$1: its sqlite3 module $m links libsqlite3"
   fi
 }
 
@@ -228,10 +259,18 @@ if [ "$(head -c 2 "$prog" 2>/dev/null)" = "#!" ]; then
 fi
 check_binary "$prog"
 [ -n "$interp" ] && check_binary "$interp"
+[ $problems = 0 ] && check_python "$prog"
+[ $problems = 0 ] && [ -n "$interp" ] && check_python "$interp"
 
 if [ $check_only = 1 ]; then
   [ $problems = 0 ] && echo "$me: $prog can be run with $lib" || echo "$me: see the warnings above"
   exit $problems
+fi
+
+# --encrypt=always promises that nothing is written unencrypted: don't start a
+# program that would bypass the library
+if [ $problems = 1 ] && [ "${SQLITE3MC_RUN_ENCRYPT:-}" = always ]; then
+  die 1 "not running $(basename "$prog") (--encrypt=always), because of the warnings above"
 fi
 
 # Without a terminal the warnings would go unseen: ask whether to run anyway
@@ -261,10 +300,13 @@ if [ -z "$SQLITE3MC_RUN_DECISIONS" ] && [ -n "$HOME" ]; then
   mkdir -p "$confdir" 2>/dev/null && SQLITE3MC_RUN_DECISIONS=$confdir/decisions && export SQLITE3MC_RUN_DECISIONS
 fi
 
+# SQLITE3MC_RUN_PID: exec keeps the process id, so the library can tell the
+# program started here from the programs it starts (for -v at its exit)
 SQLITE3MC_RUN=1
 SQLITE3MC_RUN_LIB=$lib
 SQLITE3MC_RUN_VERBOSE=$verbose
-export SQLITE3MC_RUN SQLITE3MC_RUN_LIB SQLITE3MC_RUN_VERBOSE
+SQLITE3MC_RUN_PID=$$
+export SQLITE3MC_RUN SQLITE3MC_RUN_LIB SQLITE3MC_RUN_VERBOSE SQLITE3MC_RUN_PID
 
 case "$os" in
   Darwin)
