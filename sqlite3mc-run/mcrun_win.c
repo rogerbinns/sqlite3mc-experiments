@@ -241,7 +241,7 @@ void mcOsMessage(const char* zMsg)
 ** separate thread would die with the program, which often exits right after
 ** the error.
 */
-void mcOsNotify(const char* zMsg)
+void mcOsNotify(const char* zMsg, int bDialog)
 {
   WCHAR dir[MAX_PATH + 40];
   WCHAR* w = mcToWide(zMsg);
@@ -267,11 +267,11 @@ void mcOsNotify(const char* zMsg)
       CloseHandle(h);
     }
   }
-  if (w != NULL)
+  if (w != NULL && bDialog)
   {
     MessageBoxW(NULL, w, L"sqlite3mc-run", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
-    free(w);
   }
+  free(w);
 }
 
 void mcOsInit(void (*xAtExit)(void))

@@ -474,14 +474,29 @@ def test_gui_launcher():
         ok = press("sqlite3mc-run", "Return")
         out, err = finish(pr)
         check(ok and pr.returncode == 127 and out == "", "launcher error in a message box", (out + err)[-200:])
-        pr = subprocess.Popen(["wine", runw, winpath(notes)], env=env_g("CANCEL", db), stdout=subprocess.PIPE,
+        e = env_g("wrong-password", db)
+        e["SQLITE3MC_RUN_TRIES"] = "1"
+        pr = subprocess.Popen(["wine", runw, winpath(notes)], env=e, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
-        ok = press("sqlite3mc-run", "Return")        # the library's "password entry cancelled"
+        ok = press("sqlite3mc-run", "Return")        # the library's "wrong password"
         finish(pr)
         logs = glob.glob(os.path.join(WORK, "wineprefix", "drive_c", "users", "*", "AppData", "Local", "sqlite3mc-run",
                                       "messages.log"))
         text = open(logs[0]).read() if logs else ""
-        check(ok and "cancelled" in text and "notes.exe" in text, "library error in a message box and the log", text[-300:])
+        check(ok and "wrong password" in text and "notes.exe" in text, "library error in a message box and the log",
+              text[-300:])
+        # after the user's own Cancel: logged, but no message box (it would only repeat what they did);
+        # a box would be modal, so the program would not end by itself
+        pr = subprocess.Popen(["wine", runw, winpath(notes)], env=env_g("CANCEL", db), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+        try:
+            pr.wait(timeout=60)
+            ended = True
+        except subprocess.TimeoutExpired:
+            ended = False
+        finish(pr)
+        text = open(logs[0]).read() if logs else ""
+        check(ended and "cancelled" in text, "cancel: logged, no message box", text[-300:])
     finally:
         xvfb.terminate()
         xvfb.wait()

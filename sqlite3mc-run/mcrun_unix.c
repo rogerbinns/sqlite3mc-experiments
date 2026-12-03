@@ -1252,12 +1252,13 @@ static int mcSpawnDetached(const char* const* argv)
   return 0;
 }
 
-void mcOsNotify(const char* zMsg)
+void mcOsNotify(const char* zMsg, int bDialog)
 {
   static const char* const zTitle = "sqlite3mc-run";
   const char* argv[12];
   int i = 0;
   mcLogToFile(zMsg);
+  if (!bDialog) return;
 #ifdef __APPLE__
   argv[i++] = "osascript"; argv[i++] = "-e"; argv[i++] = "on run argv";
   argv[i++] = "-e"; argv[i++] = "display alert (item 2 of argv) message (item 1 of argv) as warning";

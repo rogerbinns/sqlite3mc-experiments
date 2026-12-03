@@ -147,10 +147,13 @@ on a terminal can't be answered. For that case:
   - the warnings about programs that can't be wrapped (own SQLite, setuid,
     SIP, hardened runtime) become a question "Run anyway?";
   - the library shows its warnings and errors (wrong password three times,
-    cancelled, "stays unencrypted", encryption failed) in a dialog that does
+    "stays unencrypted", encryption failed) in a dialog that does
     not block the program and stays up after it exits (zenity, kdialog or
     yad; `osascript` on macOS; a message box on Windows), or as a
-    notification (`notify-send`) without any dialog program;
+    notification (`notify-send`) without any dialog program. After the user
+    pressed Cancel, the result ("cancelled", "stays unencrypted for now") goes
+    to the log only: a dialog would just repeat what they did (found on a
+    Mac, where it outlived the program);
   - everything is also appended to a log file:
     `$XDG_STATE_HOME/sqlite3mc-run/messages.log` (default
     `~/.local/state/...`), or `%LOCALAPPDATA%\sqlite3mc-run\messages.log` on
@@ -1198,10 +1201,11 @@ plain `sqlite3.dll` and records whether it has a console:
 - the created shortcut started with `wine start` as Explorer would: the
   program runs wrapped;
 - errors: a missing program gives a launcher message box (exit 127); a
-  cancelled password gives the library's message box and a `messages.log`
-  entry.
+  wrong password gives the library's message box and a `messages.log`
+  entry; a cancelled password only the log entry (the program ends by
+  itself, no box).
 
-**Result: 29 passed, 0 failed** with wine 10.0. In the Escape check, the first
+**Result: 30 passed, 0 failed** with wine 10.0. In the Escape check, the first
 key press can be lost while wine maps the dialog, so the test presses Escape
 again after a while. This is a test timing matter. Real Windows was not
 available.
