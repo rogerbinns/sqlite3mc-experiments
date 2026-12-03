@@ -79,7 +79,7 @@ Before encrypting a database, write a plaintext copy
 \fIdatabase\fB.sqlite3mc-backup\fR (not deleted afterwards).
 .TP
 .B \-\-no\-children
-Programs started by \fIprogram\fR use the system SQLite library.
+Programs started by \fIprogram\fR are not wrapped: no prompts, nothing encrypted. \fIprogram\fR itself stays wrapped even when it is a stub that execs the real program.
 .TP
 .BI \-\-tries= N
 Password attempts per database (default 3).

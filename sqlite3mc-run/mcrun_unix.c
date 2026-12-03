@@ -315,8 +315,20 @@ static void mcRunExitHandler(void)
 }
 
 /*
-** SQLITE3MC_RUN_CHILDREN=0: programs started by the application don't get
-** the drop-in library. Runs when the library is loaded, before main().
+** SQLITE3MC_RUN_CHILDREN=0: programs started by the application are not
+** wrapped. Runs when the library is loaded, before main().
+**
+** The program itself is the process whose id the launcher put in
+** SQLITE3MC_RUN_PID (exec keeps the id). It may reach the real program only
+** through further execs: Homebrew's python3 is a stub that execs Python.app,
+** and /usr/bin/env or a shell script ending in exec do the same. So the
+** program keeps the preload variables (removing them here, in the stub,
+** left the real program unwrapped: found on a Mac). Its children inherit
+** them and load this library, see another process id, and switch themselves
+** off: no hooks, so it is a plain SQLite for them (no prompts, nothing
+** encrypted), and they remove the variables for their own children. Without
+** SQLITE3MC_RUN_PID (a launcher older than this library), the variables are
+** removed at once, as before.
 */
 static void mcStripPreload(const char* zVar, const char* zLib, char* zOut, size_t nOut);
 
@@ -331,15 +343,20 @@ __attribute__((constructor)) static void mcRunConstructor(void)
 {
   const char* zRun = getenv("SQLITE3MC_RUN");
   const char* zChildren = getenv("SQLITE3MC_RUN_CHILDREN");
+  const char* zPid = getenv("SQLITE3MC_RUN_PID");
+  int noChildren = zChildren != NULL && strcmp(zChildren, "0") == 0;
+  int isProgram = zPid != NULL && atol(zPid) == (long) getpid();
   /*
   ** Remember the request before it is removed from the environment below:
   ** sqlite3mc_run_init runs later, at the program's first SQLite call, and
   ** must still activate the hooks in this process.
   */
   mcRunRequested = (zRun != NULL && strcmp(zRun, "1") == 0);
+  /* A child of the program under --no-children: not wrapped */
+  if (noChildren && zPid != NULL && !isProgram) mcRunRequested = 0;
   /* Registered now, not at the first SQLite call: the point is to notice programs that never make one */
   if (mcRunRequested) atexit(mcRunExitHandler);
-  if (zChildren != NULL && strcmp(zChildren, "0") == 0 && zRun != NULL)
+  if (noChildren && zRun != NULL && !isProgram)
   {
 #ifdef __APPLE__
     static const char* const vars[] = { "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", NULL };

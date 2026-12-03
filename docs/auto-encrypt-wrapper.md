@@ -100,7 +100,7 @@ sqlite3mc-run.exe [options] [--] program.exe [arguments...]
 | `--exclude=DIR:DIR` | `SQLITE3MC_RUN_EXCLUDE` | never encrypt below these directories. This replaces the default list: `/usr /lib* /bin /sbin /etc /opt /boot /snap /nix/store /var/lib /var/cache /var/db /System /Library /private/var/db` (Windows: `C:\Windows`, `C:\Program Files*`, `C:\ProgramData`) |
 | `--include=DIR:DIR` | `SQLITE3MC_RUN_INCLUDE` | encrypt only below these directories |
 | `--backup` | `SQLITE3MC_RUN_BACKUP=1` | before encrypting, keep a plaintext copy `<db>.sqlite3mc-backup` |
-| `--no-children` | `SQLITE3MC_RUN_CHILDREN=0` | programs started by the program use the system SQLite |
+| `--no-children` | `SQLITE3MC_RUN_CHILDREN=0` | programs started by the program are not wrapped: no prompts, nothing encrypted (they load the library, which stays a plain SQLite for them, and their own children get the system SQLite); the program itself stays wrapped through any exec, e.g. a stub such as Homebrew's `python3` that execs the real interpreter |
 | `--tries=N` | `SQLITE3MC_RUN_TRIES` | password attempts per open (3) |
 | `--sourceid-compat` | `SQLITE3MC_RUN_SOURCEID` | see section 10 (automatic for the `sqlite3` shell) |
 | `-v`, `--verbose` | `SQLITE3MC_RUN_VERBOSE=1` | report formats, decisions and encryptions on stderr |

@@ -37,7 +37,7 @@ Options:
   --include=DIR[:DIR...]           encrypt only below these directories
   --backup                         keep a plaintext copy <db>.sqlite3mc-backup
                                    before encrypting (data safety over secrecy)
-  --no-children                    programs started by program use the system SQLite
+  --no-children                    programs started by program are not wrapped
   --sourceid-compat                report the source id of the system library from
                                    sqlite3_sourceid() (automatic for the sqlite3 shell,
                                    which refuses to run with another SQLite version)
